@@ -94,6 +94,26 @@ class StoreManagerTests(unittest.TestCase):
         self.assertTrue(state["demo"])
         self.assertEqual(state["tasks"][0]["status"], "doing")
 
+    def test_unassigned_task_and_existing_data_format(self):
+        task = self.store.create_task({"title": "共通タスク"})
+        self.assertEqual(task["project_id"], app.UNASSIGNED_ID)
+        project = self.store.create_project({"name": "庶務"})
+        moved = self.store.update_task(task["id"], {"project_id": project["id"], "due_date": "2026-10-20"})
+        self.assertEqual(moved["project_id"], project["id"])
+        returned = self.store.update_task(task["id"], {"project_id": "", "title": "更新したタスク"})
+        self.assertEqual(returned["project_id"], app.UNASSIGNED_ID)
+        self.assertEqual(returned["due_date"], "2026-10-20")
+        with self.assertRaises(app.AppError):
+            self.store.update_project(app.UNASSIGNED_ID, {"archived": True})
+        exported = self.store.export_data()
+        self.assertEqual(exported["version"], 1)
+        target = self.root / "imported.sqlite3"
+        app.initialize_database(target)
+        restored = app.StoreManager(target)
+        restored.import_data(exported)
+        self.assertEqual(restored.get_state()["tasks"][0], returned)
+        self.assertEqual(len(restored.get_state()["projects"]), 2)
+
     def test_http_session_and_same_origin_guard(self):
         token = "test-session-token"
         server = app.AppHTTPServer(("127.0.0.1", 0), self.store, token)
