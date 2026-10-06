@@ -24,6 +24,8 @@ jobs:
       - run: python -m unittest discover -s tests
       - run: node --check web/app.js
       - run: node --check web/calendar.js
+      - run: node --check web/select.js
+      - run: node --check web/links.js
       - name: Build EXE and ZIP
         shell: pwsh
         run: ./scripts/build.ps1

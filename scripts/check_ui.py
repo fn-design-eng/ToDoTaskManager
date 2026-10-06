@@ -71,7 +71,7 @@ class Browser:
         raise AssertionError(expression)
 
     def click(self, selector, *, right=False):
-        point = self.js("""(()=>{const e=document.querySelector(%s);e.scrollIntoView({block:'nearest'});
+        point = self.js("""(()=>{let e=document.querySelector(%s);if(e.matches('select'))e=document.querySelector('[data-select-for="'+e.id+'"]');e.scrollIntoView({block:'nearest'});
             const r=e.getBoundingClientRect();return {x:r.x+(%s?r.width-12:r.width/2),y:r.y+r.height/2};})()"""
                         % (json.dumps(selector), "true" if right else "false"))
         self.call("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **point)
@@ -91,7 +91,7 @@ class Browser:
         self.call("Input.insertText", text=text)
 
     def capture(self, path):
-        pause(120)
+        pause(350)  # 配色の150msトランジション後に撮影する。
         result = self.call("Page.captureScreenshot", format="png", captureBeyondViewport=False)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(base64.b64decode(result["data"]))
@@ -101,7 +101,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path)
     parser.add_argument("--repro", action="store_true")
-    parser.add_argument("--screenshots", type=Path, default=ROOT / "tmp" / "ui-0.1.1")
+    parser.add_argument("--screenshots", type=Path, default=ROOT / "tmp" / "ui-0.1.2")
     args = parser.parse_args()
     qt = QCoreApplication([])
     with tempfile.TemporaryDirectory(prefix="ttm-ui-") as temporary:
@@ -186,6 +186,24 @@ def main():
             browser.until("document.querySelector('#detail-panel').hidden")
             browser.click('[data-view="all"]')
             browser.click('.quick-add')
+            browser.js("window.newTaskForm=document.querySelector('.dialog-form')")
+            for selector in ('#new-project', '#new-status'):
+                for _ in range(3):
+                    browser.click(selector)
+                    assert browser.js("document.querySelectorAll('.select-menu:popover-open').length") == 1
+                    browser.key('End', 35)
+                    browser.key('Enter', 13)
+                    assert browser.js("window.newTaskForm===document.querySelector('.dialog-form')")
+            browser.click('#new-project')
+            browser.key('Home', 36)
+            browser.key('Enter', 13)
+            for theme in ('light', 'dark'):
+                browser.js(f"nativeTheme='{theme}';applyTheme('{theme}')")
+                browser.click('#new-status')
+                browser.capture(args.screenshots / f'new-task-options-{theme}.png')
+                browser.key('Escape', 27)
+                assert browser.js("!!document.querySelector('#new-title')")
+            assert browser.js("[...document.querySelectorAll('select')].every(e=>!e.getClientRects().length)")
             assert browser.js("document.querySelector('#new-project').value") == "__unassigned__"
             browser.type('#new-title', "共通タスク")
             browser.click('[data-date-picker="new-date"]')
@@ -196,8 +214,22 @@ def main():
             browser.click('#modal-root button[type="submit"]')
             browser.until("!document.querySelector('#modal-root dialog') && !busy")
             with closing(sqlite3.connect(database)) as connection:
-                assert connection.execute("SELECT project_id,due_date FROM tasks WHERE title='共通タスク'").fetchone() == ("__unassigned__", new_due)
-            print("UI_PASS: pointer/key input, title/memo/status/priority/date save, comment, completion/reopen, unassigned task, light/dark")
+                assert connection.execute("SELECT project_id,due_date,status FROM tasks WHERE title='共通タスク'").fetchone() == ("__unassigned__", new_due, 'waiting')
+            # Qtのドロップ通知を受ける処理から保存まで確認。Qt MIMEイベントは別テストで確認。
+            local_file=Path(temporary)/'日本語 資料.txt'
+            local_file.write_text('test',encoding='utf-8')
+            payload=[{'target':str(local_file),'kind':'file'},{'target':temporary,'kind':'folder'}]
+            browser.js(f"acceptLocalLinks({json.dumps(payload)})")
+            browser.until("document.querySelectorAll('.resource-card').length===2")
+            browser.click('[data-action="new-link"]')
+            browser.type('#link-target',f'<"{local_file}">')
+            browser.click('#link-label')
+            assert browser.js("document.querySelector('#link-target').value")==str(local_file)
+            browser.click('#modal-root button[type="submit"]')
+            browser.until("!document.querySelector('#modal-root dialog') && !busy")
+            with closing(sqlite3.connect(database)) as connection:
+                assert connection.execute('SELECT COUNT(*) FROM links WHERE target=?',(str(local_file),)).fetchone()[0]==2
+            print("UI_PASS: edit/save, new task list/status menus, light/dark, drop-link receiver, quoted path save, completion/reopen")
         finally:
             if browser:
                 browser.socket.close()
