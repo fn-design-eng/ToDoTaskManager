@@ -1,0 +1,32 @@
+# 個人データと保存先設定
+/data/
+/settings.json
+/settings.json.tmp
+/.settings.json.*.tmp
+/backups/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.log
+tasks_export_*.json
+案件ノート-*.json
+
+# 生成物
+/dist/
+/build/
+/release/
+/tmp/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+.env.*
+
+# 開発環境
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
