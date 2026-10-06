@@ -166,6 +166,22 @@ class StoreManagerTests(unittest.TestCase):
             loaded = app.StoreManager.from_args(None, False)
             self.assertEqual(loaded.get_state()["theme"], "dark")
 
+    def test_pasted_link_wrappers_and_file_urls(self):
+        task = self.store.create_task({"title": "資料確認"})
+        file = self.root / "日本語 資料.txt"
+        file.write_text("test", encoding="utf-8")
+        for target in (f'"{file}"', f'“{file}”', f'”{file}”', f'<{file}>', f' <"{file}"> ', file.as_uri()):
+            with self.subTest(target=target):
+                link = self.store.create_link({"task_id": task["id"], "target": target, "label": "資料", "kind": "file"})
+                self.assertEqual(link["target"], str(file))
+                app._validate_link_target(link["kind"], link["target"], check_exists=True)
+        folder = self.store.create_link({"task_id": task["id"], "target": f'<{self.root}>', "label": "フォルダー", "kind": "file"})
+        self.assertEqual(folder["kind"], "folder")
+        url = self.store.create_link({"task_id": task["id"], "target": '<https://example.com/a>', "label": "Web", "kind": "file"})
+        self.assertEqual(url["kind"], "url")
+        with self.assertRaises(app.AppError):
+            self.store.create_link({"task_id": task["id"], "target": '"C:\\test.exe"', "label": "実行ファイル", "kind": "file"})
+
 
 if __name__ == "__main__":
     unittest.main()

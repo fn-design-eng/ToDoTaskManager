@@ -705,3 +705,18 @@ dialog.modal::backdrop { background: rgb(24 36 28 / 35%); backdrop-filter: blur(
 :root[data-theme="dark"] .danger-button { color: #ffb1aa; background: #432e2c; border-color: #69413d; }
 :root[data-theme="dark"] .danger-button:hover { background: #523633; }
 :root[data-theme="dark"] option { color: #e8e8e8; background-color: #242424; }
+
+/* 選択メニューはQtの別ウィンドウを使わず、画面内に表示する。 */
+.select-source { display: none !important; }
+.select-button { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 34px; width: 100%; padding: 6px 10px; text-align: left; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 7px; }
+.select-button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-chevron { flex: 0 0 auto; color: var(--muted); }
+.select-button:hover { border-color: var(--accent); }
+.select-button[aria-expanded="true"] { border-color: var(--accent); }
+.toolbar-right > .select-button { width: auto; max-width: 155px; min-height: 31px; font-size: 11px; }
+.select-menu { position: fixed; inset: auto; margin: 0 !important; padding: 4px; overflow-y: auto; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
+.select-menu > button { display: block; width: 100%; padding: 8px 10px; text-align: left; color: var(--text); background: transparent; border: 0; border-radius: 5px; overflow-wrap: anywhere; }
+.select-menu > button:hover, .select-menu > button:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
+.select-menu > button[aria-selected="true"] { font-weight: 600; background: var(--accent-soft); }
+.drop-hint { padding: 12px; color: var(--muted); text-align: center; font-size: 12px; border: 1px dashed var(--border-strong); border-radius: 8px; }
+.drop-active { outline: 2px solid var(--accent) !important; outline-offset: -3px; }

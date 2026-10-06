@@ -14,6 +14,7 @@ import sys
 import threading
 import traceback
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from pathlib import Path, PureWindowsPath
@@ -249,6 +250,19 @@ def _write_settings(path: Path) -> None:
     finally:
         with contextlib.suppress(FileNotFoundError):
             temp.unlink()
+
+
+def normalize_link_target(target: str) -> str:
+    target = target.strip()
+    wrappers = {'"': '"', "'": "'", '“': '”', '”': '”', '<': '>', '＜': '＞'}
+    while len(target) >= 2 and wrappers.get(target[0]) == target[-1]:
+        target = target[1:-1].strip()
+    if target.lower().startswith('file:'):
+        parsed = urllib.parse.urlsplit(target)
+        target = urllib.request.url2pathname(parsed.path)
+        if parsed.netloc and parsed.netloc.lower() != 'localhost':
+            target = '\\\\' + parsed.netloc + target
+    return target
 
 
 def _validate_link_target(kind: str, target: str, *, check_exists: bool) -> None:
@@ -505,10 +519,17 @@ class StoreManager:
         task_id = _id(task_id, "タスクID") if has_task else None
         project_id = _id(project_id, "リストID") if has_project else None
         label = _text(body.get("label"), "リンク名", limit=200, required=True)
-        target = _text(body.get("target"), "リンク先", limit=4000, required=True)
+        target = normalize_link_target(_text(body.get("target"), "リンク先", limit=4000, required=True))
         kind = body.get("kind")
         if kind not in ("url", "file", "folder"):
             raise AppError("リンクの種類が正しくありません。")
+        if urllib.parse.urlsplit(target).scheme.lower() in ("http", "https"):
+            kind = "url"
+        elif kind != "url":
+            if Path(target).is_dir():
+                kind = "folder"
+            elif Path(target).is_file():
+                kind = "file"
         _validate_link_target(kind, target, check_exists=False)
         link_id, timestamp = new_id(), now_iso()
         with self.session(write=True) as conn:
@@ -940,6 +961,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _static(self, path: str) -> None:
         files = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/calendar.js": "calendar.js",
+                 "/select.js": "select.js", "/links.js": "links.js",
                  "/styles.css": "styles.css", "/web/index.html": "index.html"}
         filename = files.get(path)
         if not filename:
@@ -985,6 +1007,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         from PySide6.QtWebEngineCore import QWebEnginePage
         from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow
+        from native_drop import LocalFileDropFilter
     except ImportError:
         server.shutdown()
         server.server_close()
@@ -1003,6 +1026,8 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
 
     class NativeBridge(QObject):
         themeChanged = Signal(str)
+        filesDropped = Signal(str)
+        localDragChanged = Signal(bool)
 
         def __init__(self, parent: QMainWindow):
             super().__init__(parent)
@@ -1052,6 +1077,9 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
     view.setPage(LocalPage(view))
     channel = QWebChannel(view.page())
     bridge = NativeBridge(window)
+    view.setAcceptDrops(True)
+    drop_filter = LocalFileDropFilter(view, bridge)
+    app.installEventFilter(drop_filter)
     channel.registerObject("nativeBridge", bridge)
     view.page().setWebChannel(channel)
 
