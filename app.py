@@ -23,6 +23,7 @@ from typing import Any, Iterator
 APP_FORMAT = "todo-task-manager"
 APP_VERSION = 1
 SCHEMA_VERSION = 1
+UNASSIGNED_ID = "__unassigned__"
 COOKIE_NAME = "ttm_session"
 MAX_BODY_BYTES = 20 * 1024 * 1024
 STATUS_LABELS = {"todo": "未着手", "doing": "進行中", "waiting": "確認待ち", "done": "完了"}
@@ -358,7 +359,7 @@ class StoreManager:
     def _project(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         if row is None:
-            raise AppError("案件が見つかりません。", 404)
+            raise AppError("リストが見つかりません。", 404)
         item = _dict(row)
         item["archived"] = bool(item["archived"])
         return item
@@ -388,7 +389,7 @@ class StoreManager:
                 "startup_error": self.startup_error, "theme": theme}
 
     def create_project(self, body: dict[str, Any]) -> dict[str, Any]:
-        name = _text(body.get("name"), "案件名", limit=200, required=True)
+        name = _text(body.get("name"), "リスト名", limit=200, required=True)
         description = _text(body.get("description", ""), "説明", limit=10000)
         color = _color(body.get("color", "#64748b"))
         project_id, created = new_id(), now_iso()
@@ -398,12 +399,14 @@ class StoreManager:
             return self._project(conn, project_id)
 
     def update_project(self, project_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        project_id = _id(project_id, "案件ID")
+        project_id = _id(project_id, "リストID")
+        if project_id == UNASSIGNED_ID:
+            raise AppError("「未分類」の名前変更・保管はできません。")
         if body.keys() - {"name", "description", "color", "archived"}:
-            raise AppError("案件の更新内容に未対応の項目があります。")
+            raise AppError("リストの更新内容に未対応の項目があります。")
         with self.session(write=True) as conn:
             old = self._project(conn, project_id)
-            name = _text(body.get("name", old["name"]), "案件名", limit=200, required=True)
+            name = _text(body.get("name", old["name"]), "リスト名", limit=200, required=True)
             description = _text(body.get("description", old["description"]), "説明", limit=10000)
             color = _color(body.get("color", old["color"]))
             archived = body.get("archived", old["archived"])
@@ -413,8 +416,15 @@ class StoreManager:
                          (name, description, color, int(archived), project_id))
             return self._project(conn, project_id)
 
+    @staticmethod
+    def _ensure_task_list(conn: sqlite3.Connection, project_id: str) -> None:
+        # 既存のSQLite/JSON形式を維持し、未分類も同じ関連付けで保存する。
+        if project_id == UNASSIGNED_ID:
+            conn.execute("""INSERT OR IGNORE INTO projects(id,name,description,color,archived,created_at)
+                            VALUES(?, '未分類', '', '#808080', 0, ?)""", (UNASSIGNED_ID, now_iso()))
+
     def create_task(self, body: dict[str, Any]) -> dict[str, Any]:
-        project_id = _id(body.get("project_id"), "案件ID")
+        project_id = _id(body.get("project_id") or UNASSIGNED_ID, "リストID")
         title = _text(body.get("title"), "タスク名", limit=300, required=True)
         description = _text(body.get("description", ""), "説明", limit=20000)
         status, priority = body.get("status", "todo"), body.get("priority", "normal")
@@ -426,13 +436,14 @@ class StoreManager:
         task_id, timestamp = new_id(), now_iso()
         completed = timestamp if status == "done" else None
         with self.session(write=True) as conn:
+            self._ensure_task_list(conn, project_id)
             try:
                 conn.execute("""INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at)
                                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                              (task_id, project_id, title, description, status, priority, due, timestamp, timestamp, completed))
             except sqlite3.IntegrityError as exc:
                 if conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
-                    raise AppError("指定した案件が見つかりません。", 404) from exc
+                    raise AppError("指定したリストが見つかりません。", 404) from exc
                 raise AppError("タスクを保存できませんでした。入力内容を確認してください。") from exc
             conn.execute("INSERT INTO events(id,task_id,kind,body,created_at) VALUES(?,?,'created',?,?)",
                          (new_id(), task_id, "タスクを作成しました。", timestamp))
@@ -445,7 +456,8 @@ class StoreManager:
             raise AppError("タスクの更新内容に未対応の項目があります。")
         with self.session(write=True) as conn:
             old = self._task(conn, task_id)
-            project_id = _id(body.get("project_id", old["project_id"]), "案件ID")
+            project_id = _id(body.get("project_id", old["project_id"]) or UNASSIGNED_ID, "リストID")
+            self._ensure_task_list(conn, project_id)
             title = _text(body.get("title", old["title"]), "タスク名", limit=300, required=True)
             description = _text(body.get("description", old["description"]), "説明", limit=20000)
             status, priority = body.get("status", old["status"]), body.get("priority", old["priority"])
@@ -466,7 +478,7 @@ class StoreManager:
                              (project_id, title, description, status, priority, due, timestamp, completed, task_id))
             except sqlite3.IntegrityError as exc:
                 if conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
-                    raise AppError("指定した案件が見つかりません。", 404) from exc
+                    raise AppError("指定したリストが見つかりません。", 404) from exc
                 raise AppError("タスクを更新できませんでした。入力内容を確認してください。") from exc
             if old["status"] != status:
                 text = f"ステータスを「{STATUS_LABELS[old['status']]}」から「{STATUS_LABELS[status]}」に変更しました。"
@@ -489,9 +501,9 @@ class StoreManager:
         task_id, project_id = body.get("task_id"), body.get("project_id")
         has_task, has_project = isinstance(task_id, str) and bool(task_id), isinstance(project_id, str) and bool(project_id)
         if has_task == has_project:
-            raise AppError("タスクIDまたは案件IDのどちらか一方を指定してください。")
+            raise AppError("タスクIDまたはリストIDのどちらか一方を指定してください。")
         task_id = _id(task_id, "タスクID") if has_task else None
-        project_id = _id(project_id, "案件ID") if has_project else None
+        project_id = _id(project_id, "リストID") if has_project else None
         label = _text(body.get("label"), "リンク名", limit=200, required=True)
         target = _text(body.get("target"), "リンク先", limit=4000, required=True)
         kind = body.get("kind")
@@ -503,7 +515,7 @@ class StoreManager:
             if task_id and conn.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone() is None:
                 raise AppError("タスクが見つかりません。", 404)
             if project_id and conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
-                raise AppError("案件が見つかりません。", 404)
+                raise AppError("リストが見つかりません。", 404)
             conn.execute("INSERT INTO links(id,project_id,task_id,label,target,kind,created_at) VALUES(?,?,?,?,?,?,?)",
                          (link_id, project_id, task_id, label, target, kind, timestamp))
             return _dict(conn.execute("SELECT * FROM links WHERE id=?", (link_id,)).fetchone())
@@ -632,7 +644,7 @@ class StoreManager:
     def seed_demo(self) -> None:
         projects = [
             ("A社 設備更新", "受変電設備の更新計画と現地調査を管理します。", "#2563eb"),
-            ("B社 図面改訂", "配管系統図と機器配置図の改訂案件です。", "#0f766e"),
+            ("B社 図面改訂", "配管系統図と機器配置図の改訂。", "#0f766e"),
             ("社内・その他", "社内作業、定例、共有タスクをまとめます。", "#7c3aed"),
         ]
         titles = ["現地調査の日程を確定する", "既設盤の写真を整理する", "見積条件を協力会社へ送る",
@@ -686,7 +698,7 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         return item_id
 
     for r in value["projects"]:
-        item = {"id": ident("projects", r), "name": _text(r.get("name"), "案件名", limit=200, required=True),
+        item = {"id": ident("projects", r), "name": _text(r.get("name"), "リスト名", limit=200, required=True),
                 "description": _text(r.get("description", ""), "説明", limit=10000),
                 "color": _color(r.get("color", "#64748b")), "archived": r.get("archived"),
                 "created_at": _timestamp(r.get("created_at"), "作成日時")}
@@ -696,7 +708,7 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     pids = {r["id"] for r in result["projects"]}
 
     for r in value["tasks"]:
-        item = {"id": ident("tasks", r), "project_id": _id(r.get("project_id"), "案件ID"),
+        item = {"id": ident("tasks", r), "project_id": _id(r.get("project_id"), "リストID"),
                 "title": _text(r.get("title"), "タスク名", limit=300, required=True),
                 "description": _text(r.get("description", ""), "説明", limit=20000),
                 "status": r.get("status"), "priority": r.get("priority"),
@@ -704,7 +716,7 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                 "created_at": _timestamp(r.get("created_at"), "作成日時"),
                 "updated_at": _timestamp(r.get("updated_at"), "更新日時"), "completed_at": r.get("completed_at")}
         if item["project_id"] not in pids:
-            raise AppError("JSONのタスクが存在しない案件を参照しています。")
+            raise AppError("JSONのタスクが存在しないリストを参照しています。")
         if item["status"] not in STATUS_LABELS or item["priority"] not in ("normal", "high"):
             raise AppError("JSONのタスクのステータスまたは優先度が正しくありません。")
         if item["completed_at"] is not None:
@@ -723,13 +735,13 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         if not isinstance(r, dict):
             raise AppError("JSON内のデータ形式が正しくありません。")
         task_id = _id(r["task_id"], "タスクID") if r.get("task_id") is not None else None
-        project_id = _id(r["project_id"], "案件ID") if r.get("project_id") is not None else None
+        project_id = _id(r["project_id"], "リストID") if r.get("project_id") is not None else None
         if (task_id is None) == (project_id is None):
-            raise AppError("JSONのリンクは案件またはタスクのどちらか一方に関連付けてください。")
+            raise AppError("JSONのリンクはリストまたはタスクのどちらか一方に関連付けてください。")
         if task_id is not None and task_id not in tids:
             raise AppError("JSONのリンクが存在しないタスクを参照しています。")
         if project_id is not None and project_id not in pids:
-            raise AppError("JSONのリンクが存在しない案件を参照しています。")
+            raise AppError("JSONのリンクが存在しないリストを参照しています。")
         item = {"id": ident("links", r), "project_id": project_id, "task_id": task_id,
                 "label": _text(r.get("label"), "リンク名", limit=200, required=True),
                 "target": _text(r.get("target"), "リンク先", limit=4000, required=True),
@@ -927,7 +939,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self._json(200, {"ok": True})
 
     def _static(self, path: str) -> None:
-        files = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js",
+        files = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/calendar.js": "calendar.js",
                  "/styles.css": "styles.css", "/web/index.html": "index.html"}
         filename = files.get(path)
         if not filename:
@@ -935,7 +947,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         try:
             body = (ASSET_DIR / filename).read_bytes()
         except OSError as exc:
-            raise AppError("画面ファイルが見つかりません。web/index.html、web/app.js、web/styles.cssを確認してください。", 404) from exc
+            raise AppError("画面ファイルが見つかりません。webフォルダーを確認してください。", 404) from exc
         content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
@@ -982,7 +994,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         return 2
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    app.setApplicationName("案件ノート")
+    app.setApplicationName("ToDoTaskManager")
 
     class MainWindow(QMainWindow):
         def closeEvent(self, event: Any) -> None:
@@ -1033,7 +1045,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
             return False
 
     window = MainWindow()
-    window.setWindowTitle("案件ノート")
+    window.setWindowTitle("ToDoTaskManager")
     window.resize(1440, 920)
     window.setMinimumSize(980, 680)
     view = QWebEngineView(window)
@@ -1082,7 +1094,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="案件ノートをローカルで起動します。")
+    parser = argparse.ArgumentParser(description="ToDoTaskManagerをローカルで起動します。")
     parser.add_argument("--port", type=int, default=0, help="HTTPポート番号（既定は自動割り当て）")
     parser.add_argument("--db", metavar="PATH", help="起動時に使うSQLiteデータベース")
     parser.add_argument("--demo", action="store_true", help="通常データと別のデモ用データベースを開く")

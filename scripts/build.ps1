@@ -3,10 +3,12 @@ $ErrorActionPreference = 'Stop'
 $taskRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location $taskRoot
 try {
-    $taskDist = Join-Path $taskRoot 'dist\ToDoTaskManager'
+    $taskVersion = '0.1.1'
+    $taskDistRoot = Join-Path $taskRoot ('dist\' + $taskVersion)
+    $taskDist = Join-Path $taskDistRoot 'ToDoTaskManager'
     $taskRelease = Join-Path $taskRoot 'release'
-    $taskArchive = Join-Path $taskRelease 'ToDoTaskManager-0.1.0-windows-x64.zip'
-    if (-not $NoArchive -and ((Test-Path -LiteralPath $taskArchive) -or (Test-Path -LiteralPath ($taskArchive + '.sha256')))) {
+    $taskArchive = Join-Path $taskRelease 'ToDoTaskManager-0.1.1-windows-x64.zip'
+    if ((Test-Path -LiteralPath $taskArchive) -or (Test-Path -LiteralPath ($taskArchive + '.sha256'))) {
         throw '同じ版のZIPが既にあります。完成済みの配布物を残し、新しい版のファイル名に変更してください。'
     }
     if ((Test-Path -LiteralPath (Join-Path $taskDist 'settings.json')) -or (Test-Path -LiteralPath (Join-Path $taskDist 'data'))) {
@@ -14,7 +16,7 @@ try {
     }
     python scripts/make_icon.py
     if ($LASTEXITCODE -ne 0) { throw 'アイコン作成に失敗しました。' }
-    python -m PyInstaller --noconfirm --clean ToDoTaskManager.spec
+    python -m PyInstaller --noconfirm --clean --distpath $taskDistRoot ToDoTaskManager.spec
     if ($LASTEXITCODE -ne 0) { throw 'EXEビルドに失敗しました。' }
     foreach ($taskName in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
         Copy-Item -LiteralPath (Join-Path $taskRoot $taskName) -Destination $taskDist -Force
