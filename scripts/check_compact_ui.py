@@ -29,15 +29,15 @@ def group_order_expression(expected_ids):
     )
 
 
-def assert_no_horizontal_overflow(browser, context):
+def assert_no_horizontal_overflow(browser, context, minimum=360):
     measurements = browser.js(
         "(()=>{const main=document.querySelector('#main');const shell=document.querySelector('.app-shell');"
         "return {width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,"
         "bodyWidth:document.body.scrollWidth,mainWidth:main?.clientWidth,mainScrollWidth:main?.scrollWidth,"
         "shellWidth:shell?.getBoundingClientRect().width};})()"
     )
-    assert 580 <= measurements["width"] <= 820, (
-        f"{context}: innerWidth should be 580-820, got {measurements['width']}"
+    assert minimum <= measurements["width"] <= 520, (
+        f"{context}: innerWidth should be {minimum}-520, got {measurements['width']}"
     )
     assert measurements["documentWidth"] <= measurements["width"] + 1, (
         f"{context}: document overflows horizontally: {measurements}"
@@ -78,7 +78,7 @@ def assert_same_size(browser, expected, context):
 def main():
     parser = argparse.ArgumentParser(description="分類ノートの小型画面をQt WebEngineで確認します。")
     parser.add_argument("--exe", type=Path, help="確認するパッケージ済みEXE。省略時は現在のPythonで起動")
-    parser.add_argument("--screenshots", type=Path, default=ROOT / "tmp" / "ui-0.2.1")
+    parser.add_argument("--screenshots", type=Path, default=ROOT / "tmp" / "ui-0.2.2")
     args = parser.parse_args()
 
     qt = QCoreApplication([])
@@ -140,6 +140,8 @@ def main():
             )
             assert hover["backgroundImage"] == "none", f"Complete button should not paint a hover mark: {hover}"
 
+            browser.click('.toast-close')
+            browser.call("Input.dispatchMouseEvent", type="mouseMoved", x=0, y=0)
             for theme in ("light", "dark"):
                 browser.js(f"nativeTheme={json.dumps(theme)};applyTheme({json.dumps(theme)})")
                 browser.until(f"document.documentElement.dataset.theme==={json.dumps(theme)}",
@@ -147,6 +149,23 @@ def main():
                 assert_same_size(browser, {"width": first_size["width"], "height": first_size["height"]},
                                  f"{theme} theme")
                 browser.capture(args.screenshots / f"{theme}.png")
+
+            # 最小幅の描画だけ追加確認。ネイティブの起動寸法は上で確認済み。
+            browser.call("Emulation.setDeviceMetricsOverride", width=320, height=first_size["height"],
+                         deviceScaleFactor=1, mobile=False)
+            assert_no_horizontal_overflow(browser, "minimum-width layout", minimum=320)
+            assert browser.js("[...document.querySelectorAll('.topbar button,.global-search')].every(e=>{"
+                              "const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})")
+            browser.click(f'.task-row[data-task-id={json.dumps(general_tasks[0]["id"])}] .task-details')
+            browser.click('.task-options > summary')
+            assert_no_horizontal_overflow(browser, "minimum-width details", minimum=320)
+            browser.click('[data-action="close-detail"]')
+            browser.click(f'[data-action="edit-project"][data-id={json.dumps(general["id"])}]')
+            assert browser.js("(()=>{const d=document.querySelector('dialog.modal');"
+                              "return d.scrollWidth<=d.clientWidth+1;})()"), "Narrow project dialog overflows"
+            browser.capture(args.screenshots / "minimum-dialog.png")
+            browser.click('.modal-close')
+            browser.call("Emulation.clearDeviceMetricsOverride")
 
             collapse_button = (
                 f'{project_selector(general["id"])} '

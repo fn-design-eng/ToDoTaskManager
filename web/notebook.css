@@ -40,7 +40,7 @@ body.notebook * { box-sizing: border-box; }
 body.notebook .app-shell {
   display: flex;
   width: 100%;
-  min-width: 480px;
+  min-width: 320px;
   height: 100dvh;
   min-height: 300px;
   overflow: hidden;
@@ -542,7 +542,7 @@ body.notebook .toast-action { color: var(--text); }
 }
 
 @media (max-width: 760px) {
-  body.notebook .app-shell { min-width: 480px; min-height: 300px; }
+  body.notebook .app-shell { min-width: 320px; min-height: 300px; }
   body.notebook .topbar { gap: 5px 10px; padding: 8px 12px; }
   body.notebook .topbar .brand { flex: 0 0 auto; }
   body.notebook .primary-nav { flex: 0 0 auto; }
@@ -556,11 +556,44 @@ body.notebook .toast-action { color: var(--text); }
   body.notebook .statusbar { padding-right: 12px; padding-left: 12px; }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 560px) {
+  /* アプリ名はネイティブのタイトルバーに任せ、操作と本文へ幅を回す。 */
+  body.notebook .topbar { gap: 4px 6px; min-height: 46px; padding: 6px 8px; }
+  body.notebook .brand-name,
+  body.notebook .brand-mark,
+  body.notebook .brand:has(#demo-badge[hidden]) { display: none; }
+  body.notebook .global-search { min-width: 64px; padding: 0 6px; gap: 4px; }
+  body.notebook .global-search > span { display: flex; flex: 0 0 14px; }
+  body.notebook .global-search svg { width: 14px; height: 14px; }
+  body.notebook .topbar-actions .icon-button { width: 27px; height: 30px; }
   body.notebook .primary-nav button,
-  body.notebook .primary-nav .nav-item { padding-right: 6px; padding-left: 6px; font-size: 11px; }
+  body.notebook .primary-nav .nav-item { padding-right: 6px; padding-left: 6px; }
+  body.notebook .main { padding: 12px 8px 16px; }
+  body.notebook .task-row { gap: 4px; }
+  body.notebook .group-heading { gap: 5px; }
+  body.notebook .group-actions,
+  body.notebook .group-count { flex-shrink: 0; }
+  body.notebook .statusbar { padding-right: 8px; padding-left: 8px; }
+}
+
+@media (max-width: 480px) {
   body.notebook .due-label { max-width: 78px; overflow: hidden; text-overflow: ellipsis; }
   body.notebook #detail-panel.detail-panel { margin-left: 8px; padding-right: 7px; padding-left: 7px; }
+  body.notebook .detail-header { flex-wrap: wrap; gap: 4px; }
+  body.notebook .detail-project { min-width: 0; overflow-wrap: anywhere; }
+  body.notebook .detail-header > div { margin-left: auto; }
+  body.notebook .property-row { grid-template-columns: 70px minmax(0, 1fr); gap: 6px; }
+  body.notebook .detail-footer { flex-wrap: wrap; }
+  body.notebook dialog.modal { width: calc(100vw - 16px); }
+  body.notebook .modal-heading { padding: 12px; }
+  body.notebook .modal-heading h2 { font-size: 15px; overflow-wrap: anywhere; }
+  body.notebook .dialog-form { padding: 12px; }
+  body.notebook .modal > :not(.modal-heading):not(.dialog-form) { margin-right: 12px; margin-left: 12px; }
+  body.notebook .form-grid { grid-template-columns: minmax(0, 1fr); }
+  body.notebook .modal-actions { flex-wrap: wrap; }
+  body.notebook .picker-row input { min-width: 0; }
+  body.notebook .picker-row button { flex-shrink: 0; }
+  body.notebook .resource-pill { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 }
 
 body.notebook dialog.modal {
