@@ -1310,6 +1310,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         themeChanged = Signal(str)
         filesDropped = Signal(str)
         localDragChanged = Signal(bool)
+        detailClosed = Signal()
 
         def __init__(self, parent: QMainWindow):
             super().__init__(parent)
@@ -1318,6 +1319,10 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         @Slot(result=str)
         def getTheme(self) -> str:
             return server.store.theme
+
+        @Slot(str)
+        def openTaskDetail(self, task_id: str) -> None:
+            open_task_detail(task_id)
 
         @Slot(int, result=int)
         def fitInitialHeight(self, content_height: int) -> int:
@@ -1364,6 +1369,100 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
                 webbrowser.open(url.toString(), new=2)
             return False
 
+    # 未送信コメントは従来の行内詳細と同じく、アプリ実行中だけ保持する。
+    comment_drafts: dict[tuple[str, str], str] = {}
+    detail_window = None
+
+    class DetailBridge(NativeBridge):
+        closeRequested = Signal()
+
+        @Slot(result=str)
+        def getCommentDraft(self) -> str:
+            return comment_drafts.get((self.window.store_path, self.window.task_id), "")
+
+        @Slot(str)
+        def finishDetailClose(self, comment: str) -> None:
+            key = (self.window.store_path, self.window.task_id)
+            if comment:
+                comment_drafts[key] = comment
+            else:
+                comment_drafts.pop(key, None)
+            self.window.can_close = True
+            self.window.close()
+
+        @Slot(int, result=int)
+        def fitDetailHeight(self, content_height: int) -> int:
+            target = self.window
+            if not target.isMaximized():
+                area = target.screen().availableGeometry()
+                frame_height = max(0, target.frameGeometry().height() - target.height())
+                limit = max(target.minimumHeight(), area.height() - frame_height - 16)
+                height = max(target.minimumHeight(), min(content_height, limit))
+                if target.height() != height:
+                    target.resize(target.width(), height)
+                frame = target.frameGeometry()
+                x = max(area.left(), min(frame.x(), area.right() - frame.width() + 1))
+                y = max(area.top(), min(frame.y(), area.bottom() - frame.height() + 1))
+                if (x, y) != (frame.x(), frame.y()):
+                    target.move(x, y)
+            return target.height()
+
+    class DetailWindow(QMainWindow):
+        def __init__(self, parent: QMainWindow, task_id: str):
+            super().__init__(parent, Qt.WindowType.Dialog)
+            self.task_id = task_id
+            self.store_path = str(server.store.path)
+            self.can_close = False
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self.setWindowModality(Qt.WindowModality.WindowModal)
+            self.setWindowTitle("タスクの詳細")
+            self.setWindowIcon(parent.windowIcon())
+            area = parent.screen().availableGeometry()
+            self.setMinimumSize(min(420, area.width()), min(300, area.height()))
+            self.resize(min(540, area.width()), min(700, area.height() - 48))
+            self.move(max(area.left(), min(parent.x(), area.right() - self.width())),
+                      max(area.top(), min(parent.y(), area.bottom() - self.height() - 32)))
+            self.web_view = QWebEngineView(self)
+            self.web_view.setPage(LocalPage(view.page().profile(), self.web_view))
+            self.channel = QWebChannel(self.web_view.page())
+            self.bridge = DetailBridge(self)
+            self.channel.registerObject("nativeBridge", self.bridge)
+            self.web_view.page().setWebChannel(self.channel)
+            self.web_view.setAcceptDrops(True)
+            self.drop_filter = LocalFileDropFilter(self.web_view, self.bridge)
+            app.installEventFilter(self.drop_filter)
+            self.setCentralWidget(self.web_view)
+            self.web_view.load(QUrl(f"http://127.0.0.1:{server.server_port}/#detail={urllib.parse.quote(task_id)}"))
+
+        def closeEvent(self, event: Any) -> None:
+            nonlocal detail_window
+            if not self.can_close:
+                event.ignore()
+                self.web_view.page().runJavaScript(
+                    "typeof requestDetailClose === 'function' && typeof native !== 'undefined' && !!native",
+                    self.request_close)
+                return
+            app.removeEventFilter(self.drop_filter)
+            detail_window = None
+            bridge.detailClosed.emit()
+            event.accept()
+
+        def request_close(self, ready: bool) -> None:
+            if ready:
+                self.bridge.closeRequested.emit()
+            else:
+                # 読み込み失敗時も閉じられるようにする。
+                self.can_close = True
+                self.close()
+
+    def open_task_detail(task_id: str) -> None:
+        nonlocal detail_window
+        if detail_window is None:
+            detail_window = DetailWindow(window, task_id)
+        detail_window.show()
+        detail_window.raise_()
+        detail_window.activateWindow()
+
     window = MainWindow()
     window.setWindowTitle("ToDoTaskManager")
     area = window.screen().availableGeometry()
@@ -1406,6 +1505,8 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         server.store.theme = theme
         server.store.qt_theme_source = True
         bridge.themeChanged.emit(theme)
+        if detail_window is not None:
+            detail_window.bridge.themeChanged.emit(theme)
 
     app.styleHints().colorSchemeChanged.connect(sync_system_theme)
     sync_system_theme(app.styleHints().colorScheme())

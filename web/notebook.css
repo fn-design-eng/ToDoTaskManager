@@ -603,6 +603,18 @@ body.notebook dialog.modal {
   overscroll-behavior: contain;
 }
 
+/* 詳細専用の別ウィンドウ。内容が画面内に収まる間は全体を表示する。 */
+body.detail-window .topbar,
+body.detail-window .statusbar,
+body.detail-window .new-group { display: none; }
+body.notebook.detail-window .app-shell { min-width: 0; background: var(--surface); }
+body.notebook.detail-window .main { padding: 12px; background: var(--surface); }
+body.notebook.detail-window #detail-panel.detail-panel { margin: 0; padding: 0; border: 0; }
+body.notebook.detail-window .detail-header { padding-bottom: 8px; }
+body.notebook.detail-window .detail-title { padding: 6px 2px; margin-bottom: 8px; }
+body.notebook.detail-window .detail-footer { flex-wrap: wrap; }
+body.notebook.detail-window textarea { overflow-y: hidden; resize: none; }
+
 @media (prefers-reduced-motion: reduce) {
   body.notebook *, body.notebook *::before, body.notebook *::after {
     scroll-behavior: auto !important;
