@@ -1,16 +1,16 @@
-# ToDoTaskManager 0.2.1
+# ToDoTaskManager 0.2.2
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-![通常モード](docs/screenshots/compact-light.png)
+![通常モード](docs/screenshots/narrow-light.png)
 
-[ダークモード](docs/screenshots/compact-dark.png)
+[ダークモード](docs/screenshots/narrow-dark.png)
 
 ## 起動
 
 配布フォルダーの **ToDoTaskManager.exe** を実行します。インストーラやPythonのインストールは不要です。`_internal` を含むフォルダー全体を保管・移動してください。
 
-起動時のサイズは、表示するタスク名の長さ・件数・分類の開閉状態に合わせて調整します。初期幅は通常580〜820px、高さは画面の約80%を上限とし、多い場合はスクロールします。起動後は手動でサイズを変更でき、追加や折りたたみのたびには伸縮しません。最小サイズは480×300pxです。
+起動時のサイズは、表示するタスク名の長さ・件数・分類の開閉状態に合わせて調整します。初期幅は通常360〜520px、高さは画面の約80%を上限とし、多い場合はスクロールします。起動後は手動でサイズを変更でき、追加や折りたたみのたびには伸縮しません。最小サイズは320×300pxです。狭い幅では画面内のアプリ名を省き、タスク欄を広く使います。
 
 Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.md) を参照してください。
 
@@ -58,10 +58,10 @@ python -m unittest discover -s tests
 node --check web/app.js
 node --check web/reorder.js
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
-python scripts/check_compact_ui.py --exe dist/0.2.1/ToDoTaskManager/ToDoTaskManager.exe
+python scripts/check_compact_ui.py --exe dist/0.2.2/ToDoTaskManager/ToDoTaskManager.exe
 ```
 
-`dist/0.2.1/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
+`dist/0.2.2/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
 
 ## 公開管理とライセンス
 

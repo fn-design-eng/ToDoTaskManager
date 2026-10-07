@@ -1367,7 +1367,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
     window = MainWindow()
     window.setWindowTitle("ToDoTaskManager")
     area = window.screen().availableGeometry()
-    window.setMinimumSize(min(480, area.width()), min(300, area.height()))
+    window.setMinimumSize(min(320, area.width()), min(300, area.height()))
     try:
         state = server.store.get_state()
     except AppError:
@@ -1381,7 +1381,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
     metrics = QFontMetrics(font)
     text_width = max([metrics.horizontalAdvance(t["title"]) for t in tasks]
                      + [metrics.horizontalAdvance(p["name"]) for p in projects] + [0])
-    width = min(max(580, text_width + 190), 820, max(480, int(area.width() * .85)))
+    width = min(max(360, text_width + 140), 520, max(320, int(area.width() * .85)))
     estimated_height = 150 + len(project_ids) * 50 + len(project_ids - collapsed) * 34 + len(tasks) * 40
     height = min(max(300, estimated_height), max(300, int(area.height() * .8)))
     window.resize(width, height)
