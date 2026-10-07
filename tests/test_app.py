@@ -214,6 +214,57 @@ class StoreManagerTests(unittest.TestCase):
             reopened.update_ui_settings({"collapsed_projects": project["id"]})
         self.assertEqual(reopened.get_state()["ui_settings"]["collapsed_projects"], [project["id"]])
 
+    def test_project_order_move_persistence_validation_and_json_compatibility(self):
+        first = self.store.create_project({"name": "A"})
+        second = self.store.create_project({"name": "B"})
+        third = self.store.create_project({"name": "C"})
+        default_order = [app.UNASSIGNED_ID, first["id"], second["id"], third["id"]]
+        self.assertEqual(self.store.get_state()["ui_settings"]["project_order"], default_order)
+
+        reordered = self.store.move_project(app.UNASSIGNED_ID, {"before_id": second["id"]})["project_order"]
+        reordered = self.store.move_project(third["id"], {"before_id": first["id"]})["project_order"]
+        expected_order = [third["id"], first["id"], app.UNASSIGNED_ID, second["id"]]
+        self.assertEqual(reordered, expected_order)
+        self.assertEqual(self.store.move_project(third["id"], {"before_id": third["id"]})["project_order"],
+                         expected_order)
+
+        fourth = self.store.create_project({"name": "D"})
+        expected_order.append(fourth["id"])
+        self.store.update_ui_settings({"collapsed_projects": [second["id"]]})
+        reopened = app.StoreManager(self.db)
+        self.assertEqual(reopened.get_state()["ui_settings"]["project_order"], expected_order)
+        self.assertEqual(reopened.get_state()["ui_settings"]["collapsed_projects"], [second["id"]])
+
+        before_invalid_moves = reopened.get_state()["ui_settings"]["project_order"]
+        with self.assertRaises(app.AppError):
+            reopened.move_project(first["id"], {"before_id": "unknown"})
+        with self.assertRaises(app.AppError):
+            reopened.move_project("unknown", {"before_id": None})
+        reopened.update_project(second["id"], {"archived": True})
+        with self.assertRaises(app.AppError):
+            reopened.move_project(second["id"], {"before_id": None})
+        with self.assertRaises(app.AppError):
+            reopened.move_project(first["id"], {"before_id": second["id"]})
+        self.assertEqual(reopened.get_state()["ui_settings"]["project_order"], before_invalid_moves)
+        reopened.update_project(second["id"], {"archived": False})
+        self.assertEqual(reopened.get_state()["ui_settings"]["project_order"], before_invalid_moves)
+
+        exported = reopened.export_data()
+        self.assertEqual(exported["ui_settings"]["project_order"], expected_order)
+        target_path = self.root / "project-order-import.sqlite3"
+        app.initialize_database(target_path)
+        imported = app.StoreManager(target_path).import_data(exported)
+        self.assertEqual(imported["ui_settings"]["project_order"], expected_order)
+
+        legacy_json = dict(exported)
+        legacy_json["ui_settings"] = {"collapsed_projects": []}
+        legacy_path = self.root / "project-order-legacy-import.sqlite3"
+        app.initialize_database(legacy_path)
+        legacy_imported = app.StoreManager(legacy_path).import_data(legacy_json)
+        legacy_default = [app.UNASSIGNED_ID, *(project["id"] for project in legacy_json["projects"]
+                                               if project["id"] != app.UNASSIGNED_ID)]
+        self.assertEqual(legacy_imported["ui_settings"]["project_order"], legacy_default)
+
     def test_http_session_and_same_origin_guard(self):
         token = "test-session-token"
         server = app.AppHTTPServer(("127.0.0.1", 0), self.store, token)
@@ -267,6 +318,17 @@ class StoreManagerTests(unittest.TestCase):
             settings_result = json.loads(response.read())
             self.assertEqual(response.status, 200)
             self.assertEqual(settings_result["ui_settings"]["collapsed_projects"], [created_project["id"]])
+
+            second_project = self.store.create_project({"name": "HTTP並べ替え"})
+            project_move_body = json.dumps({"before_id": created_project["id"]})
+            connection.request("POST", f"/api/projects/{second_project['id']}/move", body=project_move_body,
+                               headers={"Cookie": cookie, "Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{server.server_port}"})
+            response = connection.getresponse()
+            project_move_result = json.loads(response.read())
+            self.assertEqual(response.status, 200)
+            self.assertEqual(project_move_result["project_order"][0], app.UNASSIGNED_ID)
+            self.assertEqual(project_move_result["project_order"][1], second_project["id"])
 
             connection.request("GET", "/api/state", headers={"Host": "evil.test", "Cookie": cookie})
             response = connection.getresponse()

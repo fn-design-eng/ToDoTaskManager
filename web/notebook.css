@@ -40,9 +40,9 @@ body.notebook * { box-sizing: border-box; }
 body.notebook .app-shell {
   display: flex;
   width: 100%;
-  min-width: 760px;
+  min-width: 480px;
   height: 100dvh;
-  min-height: 500px;
+  min-height: 300px;
   overflow: hidden;
   background: var(--bg);
 }
@@ -161,6 +161,7 @@ body.notebook .search-note { margin: 0 0 10px; font-size: 12px; }
 body.notebook .search-note > span { color: var(--subtle); }
 
 body.notebook .project-group {
+  position: relative;
   margin: 0 0 22px;
   padding: 0;
   border: 0;
@@ -169,10 +170,12 @@ body.notebook .project-group {
 
 body.notebook .group-header {
   min-height: 31px;
-  gap: 8px;
-  padding: 0 2px 5px;
+  gap: 6px;
+  padding: 2px 5px 5px 7px;
+  background: color-mix(in srgb, var(--project-color, var(--border-strong)) 8%, var(--surface));
+  border-left: 3px solid var(--project-color, var(--border-strong));
   border-radius: 5px;
-  transition: background-color .12s ease;
+  transition: background-color .12s ease, opacity .12s ease;
 }
 
 body.notebook .group-heading {
@@ -192,8 +195,8 @@ body.notebook .group-heading .project-dot {
   width: 3px;
   height: 15px;
   border-radius: 2px;
-  filter: grayscale(1);
-  opacity: .7;
+  filter: none;
+  opacity: 1;
 }
 
 body.notebook .group-heading svg,
@@ -206,7 +209,22 @@ body.notebook .group-actions { gap: 2px; }
 body.notebook .group-actions .icon-button { width: 27px; height: 27px; }
 body.notebook .group-actions .icon-button svg { width: 15px; height: 15px; }
 body.notebook .group-actions .text-button { font-size: 11px; }
-body.notebook .project-group.drop-target > .group-header { background: var(--accent-soft); }
+body.notebook .project-group.drop-target > .group-header { background: color-mix(in srgb, var(--project-color, var(--accent)) 14%, var(--surface)); }
+body.notebook .project-group.group-dragging { opacity: .48; }
+body.notebook .project-group.group-dragging > .group-header .project-drag-handle { cursor: grabbing; }
+body.notebook .project-group.group-drop-before::before,
+body.notebook .project-group.group-drop-after::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  height: 2px;
+  background: var(--project-color, var(--accent));
+  content: "";
+  pointer-events: none;
+}
+body.notebook .project-group.group-drop-before::before { top: -2px; }
+body.notebook .project-group.group-drop-after::after { bottom: -2px; }
 
 body.notebook .task-list {
   overflow: visible;
@@ -293,12 +311,19 @@ body.notebook .drag-handle svg { width: 14px; height: 14px; }
 body.notebook .complete-button {
   width: 16px;
   height: 16px;
+  flex: 0 0 16px;
+  padding: 0;
+  color: transparent;
+  background: var(--surface);
   border-width: 1px;
-  background: transparent;
+  border-color: var(--border-strong);
+  border-radius: 3px;
+  box-shadow: none;
 }
 
-body.notebook .complete-button:hover { color: var(--text); border-color: var(--text); }
-body.notebook .complete-button svg { width: 11px; height: 11px; }
+body.notebook .complete-button:hover,
+body.notebook .complete-button:focus-visible { color: transparent; background: var(--surface); border-color: var(--text); box-shadow: none; }
+body.notebook .complete-button svg { display: none; }
 
 body.notebook .task-inline-title {
   width: 0;
@@ -410,7 +435,7 @@ body.notebook #detail-panel[hidden] { display: none !important; }
 body.notebook .detail-header { min-height: 34px; padding: 0 0 5px; border-bottom-color: var(--border); }
 body.notebook .detail-header > div { display: flex; align-items: center; gap: 2px; }
 body.notebook .detail-project { color: var(--muted); font-size: 11px; }
-body.notebook .detail-project .project-dot { filter: grayscale(1); }
+body.notebook .detail-project .project-dot { filter: none; }
 body.notebook .detail-scroll { min-height: 0; overflow: visible; padding: 7px 0 2px; }
 body.notebook .detail-title { min-height: 42px; font-size: 15px; font-weight: 550; }
 body.notebook .detail-properties { margin: 8px 0 12px; }
@@ -490,7 +515,11 @@ body.notebook .toast-action { color: var(--text); }
 :root[data-theme="dark"] body.notebook .task-row,
 :root[data-theme="dark"] body.notebook .task-list { background-color: transparent; border-color: var(--border); }
 :root[data-theme="dark"] body.notebook .task-row:hover { background: var(--accent-soft); }
-:root[data-theme="dark"] body.notebook .complete-button { color: var(--muted); background: transparent; border-color: var(--border-strong); }
+:root[data-theme="dark"] body.notebook .complete-button,
+:root[data-theme="dark"] body.notebook .complete-button:hover,
+:root[data-theme="dark"] body.notebook .complete-button:focus-visible { color: transparent; background: transparent; border-color: var(--border-strong); }
+:root[data-theme="dark"] body.notebook .complete-button:hover,
+:root[data-theme="dark"] body.notebook .complete-button:focus-visible { border-color: var(--text); }
 :root[data-theme="dark"] body.notebook .due-label.overdue,
 :root[data-theme="dark"] body.notebook .due-label.today { color: var(--muted); }
 :root[data-theme="dark"] body.notebook .property-input:focus,
@@ -513,9 +542,9 @@ body.notebook .toast-action { color: var(--text); }
 }
 
 @media (max-width: 760px) {
-  body.notebook .app-shell { min-width: 0; min-height: 0; }
+  body.notebook .app-shell { min-width: 480px; min-height: 300px; }
   body.notebook .topbar { gap: 5px 10px; padding: 8px 12px; }
-  body.notebook .topbar .brand { flex-basis: 100%; }
+  body.notebook .topbar .brand { flex: 0 0 auto; }
   body.notebook .primary-nav { flex: 0 0 auto; }
   body.notebook .global-search { width: auto; min-width: 110px; flex: 1; margin-left: auto; }
   body.notebook .topbar-actions { flex: 0 0 auto; }
@@ -532,6 +561,13 @@ body.notebook .toast-action { color: var(--text); }
   body.notebook .primary-nav .nav-item { padding-right: 6px; padding-left: 6px; font-size: 11px; }
   body.notebook .due-label { max-width: 78px; overflow: hidden; text-overflow: ellipsis; }
   body.notebook #detail-panel.detail-panel { margin-left: 8px; padding-right: 7px; padding-left: 7px; }
+}
+
+body.notebook dialog.modal {
+  max-height: min(calc(100dvh - 24px), 760px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: reduce) {

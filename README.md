@@ -1,14 +1,16 @@
-# ToDoTaskManager 0.2.0
+# ToDoTaskManager 0.2.1
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-![通常モード](docs/screenshots/notebook-light.png)
+![通常モード](docs/screenshots/compact-light.png)
 
-[ダークモード](docs/screenshots/notebook-dark.png)
+[ダークモード](docs/screenshots/compact-dark.png)
 
 ## 起動
 
 配布フォルダーの **ToDoTaskManager.exe** を実行します。インストーラやPythonのインストールは不要です。`_internal` を含むフォルダー全体を保管・移動してください。
+
+起動時のサイズは、表示するタスク名の長さ・件数・分類の開閉状態に合わせて調整します。初期幅は通常580〜820px、高さは画面の約80%を上限とし、多い場合はスクロールします。起動後は手動でサイズを変更でき、追加や折りたたみのたびには伸縮しません。最小サイズは480×300pxです。
 
 Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.md) を参照してください。
 
@@ -23,7 +25,7 @@ Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.m
 5. 各行の「詳細」「メモ」からメモ・コメント・資料を開きます。期限・状態・分類・優先度は「その他」にあります。詳細項目は「変更を保存」で保存します。
 6. チェックすると完了履歴へ移動します。「取り消す」または完了履歴の「戻す」で再開できます。
 
-「分類を追加」で案件名・庶務など自由に分類を作成できます。「未分類」は標準の分類です。分類の編集画面から保管すると一覧から隠れ、上部の「保管した分類」で戻せます。タスクと履歴は保持されます。
+「分類を追加」で案件名・庶務など自由に分類を作成できます。分類見出しの左端をドラッグすると、分類ごと並べ替えられます。分類の順序も記憶します。見出しの帯と薄い背景には分類の設定色を使います。「未分類」は常設で、名前変更・削除・保管はできません。折りたたみと並べ替えは可能です。分類の編集画面から保管すると一覧から隠れ、上部の「保管した分類」で戻せます。タスクと履歴は保持されます。
 
 検索は現在の表示範囲のタスク名・メモ・コメント・資料が対象です。完了したタスクを検索する際は「完了履歴」を開いてください。折りたたまれた分類は見出しから展開できます。
 
@@ -56,10 +58,10 @@ python -m unittest discover -s tests
 node --check web/app.js
 node --check web/reorder.js
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
-python scripts/check_notebook_ui.py --exe dist/0.2.0/ToDoTaskManager/ToDoTaskManager.exe
+python scripts/check_compact_ui.py --exe dist/0.2.1/ToDoTaskManager/ToDoTaskManager.exe
 ```
 
-`dist/0.2.0/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
+`dist/0.2.1/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
 
 ## 公開管理とライセンス
 
