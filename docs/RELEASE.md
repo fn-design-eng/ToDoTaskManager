@@ -1,6 +1,8 @@
 # GitHubでの公開・配布手順
 
-現在はローカルGit管理で、リモートは設定していません。以下は公開するときの手順です。
+公開先は [fn-design-eng/ToDoTaskManager](https://github.com/fn-design-eng/ToDoTaskManager) です。以下は次の版を公開するときの手順です。
+
+初回公開のv0.2.3は、完成済みのZIPと対応するソースコミット `8348f133def5d66ee162d301a8956bc367ca2851` を使用します。公開案内などの文書更新はmainブランチで管理し、完成済みZIPは上書きしません。
 
 ## 配布物
 
@@ -16,9 +18,9 @@
 1. バージョン番号を `README.md`、`web/index.html`、`scripts/version_info.txt`、`scripts/build.ps1` に反映します。
 2. `python -m unittest discover -s tests` と `node --check web/app.js` を実行します。
 3. `scripts/build.ps1` でビルドします。EXEを起動し、分類・タスクの追加、ドラッグ移動、折りたたみ状態の再起動後の復元、完了と再開を確認します。
-4. `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` がZIPに含まれることを確認します。依存ライブラリを更新したときは、バージョンと対応するライセンス・ソース入手先も更新します。
+4. `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` がZIPに含まれることを確認します。Qt・PySide6の対応ソースを同じReleaseに添付し、公式SHA-256と一致することを確認します。[対応ソース](SOURCES.md) も更新します。
 5. 個人データ、保存先設定、バックアップがGit・ZIPに含まれていないことを確認します。ビルドはソースの `data/` や `settings.json` を同梱しません。
-6. ソースをコミットし、公開したい版に `v0.2.3` 等のタグを付けます。GitHubのReleaseをそのタグから作成し、ZIPとSHA-256ファイルを添付します。ソースコードも同じタグで公開します。
+6. ソースをコミットし、公開したい版に `v0.2.3` 等のタグを付けます。GitHubのReleaseを下書きで作成し、ZIP・SHA-256・対応ソースを添付してから公開します。ソースコードも同じタグで公開します。公開後は未認証でのダウンロードと添付ファイルのハッシュを確認します。
 
 `.github/workflows/build-portable.yml` はタグのpushまたは手動実行でWindows版をビルドし、Actionsの成果物としてZIPとハッシュを保存します。Releaseへの添付は公開する際に行います。
 

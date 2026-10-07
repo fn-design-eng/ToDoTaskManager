@@ -2,6 +2,8 @@
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
+**[Windows版ZIPをダウンロード](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v0.2.3/ToDoTaskManager-0.2.3-windows-x64.zip)** ／ [リリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
+
 ![通常モード](docs/screenshots/narrow-light.png)
 
 [ダークモード](docs/screenshots/narrow-dark.png)
@@ -67,6 +69,6 @@ python scripts/check_detail_window.py --exe dist/0.2.3/ToDoTaskManager/ToDoTaskM
 
 ## 公開管理とライセンス
 
-現在はローカルGit管理です。リモートは設定しません。個人データ・保存先設定・バックアップ・生成物はGitから除外します。
+ソースコードは [GitHub](https://github.com/fn-design-eng/ToDoTaskManager) で公開しています。個人データ・保存先設定・バックアップ・生成物はGitから除外します。
 
-自作コードは [MIT](LICENSE) です。依存ライブラリの条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。GitHubで配布する際も第三者ライセンス・ソース入手先・ビルド手順を同梱します。[公開手順](docs/RELEASE.md) / [UI調査](docs/UI_RESEARCH.md)
+自作コードは [MIT](LICENSE) です。依存ライブラリの条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。Qt・PySide6の対応ソースも同じReleaseから取得できます。[対応ソース](docs/SOURCES.md) / [公開手順](docs/RELEASE.md) / [UI調査](docs/UI_RESEARCH.md)
