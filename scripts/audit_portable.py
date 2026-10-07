@@ -41,4 +41,4 @@ def audit(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    audit(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/0.2.2/ToDoTaskManager"))
+    audit(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/0.2.3/ToDoTaskManager"))

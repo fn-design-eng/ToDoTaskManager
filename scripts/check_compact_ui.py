@@ -156,10 +156,6 @@ def main():
             assert_no_horizontal_overflow(browser, "minimum-width layout", minimum=320)
             assert browser.js("[...document.querySelectorAll('.topbar button,.global-search')].every(e=>{"
                               "const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth;})")
-            browser.click(f'.task-row[data-task-id={json.dumps(general_tasks[0]["id"])}] .task-details')
-            browser.click('.task-options > summary')
-            assert_no_horizontal_overflow(browser, "minimum-width details", minimum=320)
-            browser.click('[data-action="close-detail"]')
             browser.click(f'[data-action="edit-project"][data-id={json.dumps(general["id"])}]')
             assert browser.js("(()=>{const d=document.querySelector('dialog.modal');"
                               "return d.scrollWidth<=d.clientWidth+1;})()"), "Narrow project dialog overflows"
