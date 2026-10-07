@@ -56,6 +56,7 @@ Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.m
 Python 3.12、PySide6 6.11.0、PyInstaller 6.19.0を使用します。
 
 ```powershell
+$env:PYTHONUTF8 = '1'
 python -m pip install -r requirements.txt
 python app.py
 python -m unittest discover -s tests
