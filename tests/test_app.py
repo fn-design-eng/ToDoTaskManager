@@ -1,5 +1,6 @@
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -114,6 +115,105 @@ class StoreManagerTests(unittest.TestCase):
         self.assertEqual(restored.get_state()["tasks"][0], returned)
         self.assertEqual(len(restored.get_state()["projects"]), 2)
 
+    def test_task_order_move_reopen_and_completed_task_rejection(self):
+        first_project = self.store.create_project({"name": "一課"})
+        second_project = self.store.create_project({"name": "二課"})
+        first = self.store.create_task({"project_id": first_project["id"], "title": "先頭"})
+        second = self.store.create_task({"project_id": first_project["id"], "title": "中間"})
+        third = self.store.create_task({"project_id": first_project["id"], "title": "末尾"})
+        self.assertEqual([task["sort_order"] for task in (first, second, third)], [0, 1, 2])
+
+        moved = self.store.move_task(third["id"], {"project_id": first_project["id"], "before_id": second["id"]})
+        self.assertEqual(moved["sort_order"], 1)
+        self.assertEqual([task["id"] for task in sorted(self.store.get_state()["tasks"], key=lambda item: item["sort_order"])
+                          if task["project_id"] == first_project["id"]],
+                         [first["id"], third["id"], second["id"]])
+        unchanged = self.store.move_task(third["id"], {"project_id": first_project["id"], "before_id": second["id"]})
+        self.assertEqual(unchanged["sort_order"], 1)
+
+        moved = self.store.move_task(second["id"], {"project_id": second_project["id"], "before_id": None})
+        self.assertEqual(moved["project_id"], second_project["id"])
+        self.assertEqual(moved["sort_order"], 0)
+        reopened = app.StoreManager(self.db)
+        self.assertEqual([task["id"] for task in sorted(reopened.get_state()["tasks"], key=lambda item: item["sort_order"])
+                          if task["project_id"] == first_project["id"]],
+                         [first["id"], third["id"]])
+
+        completed = reopened.update_task(third["id"], {"status": "done"})
+        self.assertIsNotNone(completed["completed_at"])
+        before = [(task["id"], task["project_id"], task["sort_order"]) for task in reopened.get_state()["tasks"]]
+        with self.assertRaises(app.AppError):
+            reopened.move_task(third["id"], {"project_id": second_project["id"], "before_id": None})
+        self.assertEqual([(task["id"], task["project_id"], task["sort_order"])
+                          for task in reopened.get_state()["tasks"]], before)
+        reopened.update_task(third["id"], {"status": "todo"})
+        reopened.move_task(third["id"], {"project_id": second_project["id"], "before_id": None})
+        self.assertEqual(next(task for task in reopened.get_state()["tasks"] if task["id"] == third["id"])["project_id"],
+                         second_project["id"])
+
+    def test_legacy_database_and_json_keep_task_order_compatibility(self):
+        legacy_db = self.root / "legacy.sqlite3"
+        app.initialize_database(legacy_db)
+        project_id = "legacy-project"
+        timestamp = "2026-10-01T00:00:00Z"
+        with sqlite3.connect(legacy_db) as conn:
+            conn.execute("DROP TABLE task_order")
+            conn.execute("INSERT INTO projects(id,name,description,color,archived,created_at) VALUES(?,?,?,?,0,?)",
+                         (project_id, "旧リスト", "", "#64748b", timestamp))
+            conn.execute("""INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at)
+                            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                         ("later", project_id, "期限後", "", "todo", "normal", "2026-10-20", timestamp, timestamp, None))
+            conn.execute("""INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at)
+                            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                         ("earlier", project_id, "期限前", "", "todo", "normal", "2026-10-10", timestamp, timestamp, None))
+        conn.close()
+        legacy_store = app.StoreManager(legacy_db)
+        self.assertEqual([task["id"] for task in legacy_store.get_state()["tasks"]], ["earlier", "later"])
+        with sqlite3.connect(legacy_db) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM task_order").fetchone()[0], 2)
+        conn.close()
+
+        old_json = legacy_store.export_data()
+        old_json.pop("ui_settings")
+        old_json["tasks"].reverse()
+        for task in old_json["tasks"]:
+            task.pop("sort_order")
+        target_db = self.root / "legacy-json.sqlite3"
+        app.initialize_database(target_db)
+        restored = app.StoreManager(target_db)
+        imported = restored.import_data(old_json)
+        self.assertEqual([task["id"] for task in sorted(imported["tasks"], key=lambda item: item["sort_order"])],
+                         ["later", "earlier"])
+        self.assertEqual(imported["ui_settings"]["collapsed_projects"], [])
+
+    def test_invalid_task_move_preserves_both_classification_orders(self):
+        source = self.store.create_project({"name": "元分類"})
+        target = self.store.create_project({"name": "移動先"})
+        first = self.store.create_task({"project_id": source["id"], "title": "一つ目"})
+        second = self.store.create_task({"project_id": source["id"], "title": "二つ目"})
+        target_task = self.store.create_task({"project_id": target["id"], "title": "移動先のタスク"})
+        before = [(task["id"], task["project_id"], task["sort_order"]) for task in self.store.get_state()["tasks"]]
+
+        with self.assertRaises(app.AppError):
+            self.store.move_task(first["id"], {"project_id": target["id"], "before_id": second["id"]})
+        with self.assertRaises(app.AppError):
+            self.store.move_task(first["id"], {"project_id": target["id"], "before_id": "unknown"})
+        self.store.update_project(target["id"], {"archived": True})
+        with self.assertRaises(app.AppError):
+            self.store.move_task(first["id"], {"project_id": target["id"], "before_id": None})
+        after = [(task["id"], task["project_id"], task["sort_order"]) for task in self.store.get_state()["tasks"]]
+        self.assertEqual(after, before)
+        self.assertEqual(target_task["project_id"], target["id"])
+
+    def test_collapsed_classifications_persist_and_reject_invalid_type(self):
+        project = self.store.create_project({"name": "折りたたみ"})
+        self.store.update_ui_settings({"collapsed_projects": [project["id"]]})
+        reopened = app.StoreManager(self.db)
+        self.assertEqual(reopened.get_state()["ui_settings"]["collapsed_projects"], [project["id"]])
+        with self.assertRaises(app.AppError):
+            reopened.update_ui_settings({"collapsed_projects": project["id"]})
+        self.assertEqual(reopened.get_state()["ui_settings"]["collapsed_projects"], [project["id"]])
+
     def test_http_session_and_same_origin_guard(self):
         token = "test-session-token"
         server = app.AppHTTPServer(("127.0.0.1", 0), self.store, token)
@@ -146,6 +246,27 @@ class StoreManagerTests(unittest.TestCase):
             response = connection.getresponse()
             response_body = response.read()
             self.assertEqual(response.status, 201, response_body.decode("utf-8"))
+            created_project = json.loads(response_body)
+            first = self.store.create_task({"project_id": created_project["id"], "title": "HTTP一"})
+            second = self.store.create_task({"project_id": created_project["id"], "title": "HTTP二"})
+
+            move_body = json.dumps({"project_id": created_project["id"], "before_id": first["id"]})
+            connection.request("POST", f"/api/tasks/{second['id']}/move", body=move_body,
+                               headers={"Cookie": cookie, "Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{server.server_port}"})
+            response = connection.getresponse()
+            moved_body = response.read()
+            self.assertEqual(response.status, 200, moved_body.decode("utf-8"))
+            self.assertEqual(json.loads(moved_body)["sort_order"], 0)
+
+            settings_body = json.dumps({"collapsed_projects": [created_project["id"]]})
+            connection.request("POST", "/api/ui-settings", body=settings_body,
+                               headers={"Cookie": cookie, "Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{server.server_port}"})
+            response = connection.getresponse()
+            settings_result = json.loads(response.read())
+            self.assertEqual(response.status, 200)
+            self.assertEqual(settings_result["ui_settings"]["collapsed_projects"], [created_project["id"]])
 
             connection.request("GET", "/api/state", headers={"Host": "evil.test", "Cookie": cookie})
             response = connection.getresponse()

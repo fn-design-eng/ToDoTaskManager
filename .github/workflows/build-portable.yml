@@ -26,6 +26,7 @@ jobs:
       - run: node --check web/calendar.js
       - run: node --check web/select.js
       - run: node --check web/links.js
+      - run: node --check web/reorder.js
       - name: Build EXE and ZIP
         shell: pwsh
         run: ./scripts/build.ps1
