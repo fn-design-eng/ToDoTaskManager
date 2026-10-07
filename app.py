@@ -460,10 +460,39 @@ class StoreManager:
                 result.append(project_id)
         return result
 
+    @staticmethod
+    def _project_order(conn: sqlite3.Connection) -> list[str]:
+        existing = [row["id"] for row in conn.execute("SELECT id FROM projects ORDER BY created_at,name")]
+        default = [UNASSIGNED_ID, *(project_id for project_id in existing if project_id != UNASSIGNED_ID)]
+        allowed = set(existing) | {UNASSIGNED_ID}
+        row = conn.execute("SELECT value FROM app_meta WHERE key='project_order'").fetchone()
+        if row is None:
+            return default
+        try:
+            saved = json.loads(row["value"])
+            if not isinstance(saved, list) or any(not isinstance(item, str) for item in saved):
+                return default
+        except (TypeError, ValueError):
+            return default
+        order: list[str] = []
+        seen: set[str] = set()
+        for project_id in saved:
+            if project_id in allowed and project_id not in seen:
+                seen.add(project_id)
+                order.append(project_id)
+        order.extend(project_id for project_id in default if project_id not in seen)
+        return order
+
+    @staticmethod
+    def _save_project_order(conn: sqlite3.Connection, project_ids: list[str]) -> None:
+        conn.execute("""INSERT INTO app_meta(key,value) VALUES('project_order',?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                     (json.dumps(project_ids, ensure_ascii=False),))
+
     def get_state(self) -> dict[str, Any]:
         if self.recovery:
             projects, tasks, comments, links, events = [], [], [], [], []
-            ui_settings = {"collapsed_projects": []}
+            ui_settings = {"collapsed_projects": [], "project_order": [UNASSIGNED_ID]}
         else:
             with self.session() as conn:
                 projects = [_dict(row) for row in conn.execute("SELECT * FROM projects ORDER BY created_at,name")]
@@ -484,7 +513,8 @@ class StoreManager:
                 except (TypeError, ValueError):
                     collapsed = []
                 allowed_projects = {item["id"] for item in projects} | {UNASSIGNED_ID}
-                ui_settings = {"collapsed_projects": [item for item in collapsed if item in allowed_projects]}
+                ui_settings = {"collapsed_projects": [item for item in collapsed if item in allowed_projects],
+                               "project_order": self._project_order(conn)}
         theme = self.theme if self.qt_theme_source else _system_theme()
         return {"projects": projects, "tasks": tasks, "comments": comments, "links": links, "events": events,
                 "ui_settings": ui_settings, "demo": self.demo,
@@ -509,8 +539,11 @@ class StoreManager:
         color = _color(body.get("color", "#64748b"))
         project_id, created = new_id(), now_iso()
         with self.session(write=True) as conn:
+            project_order = self._project_order(conn)
             conn.execute("INSERT INTO projects(id,name,description,color,archived,created_at) VALUES(?,?,?,?,0,?)",
                          (project_id, name, description, color, created))
+            project_order.append(project_id)
+            self._save_project_order(conn, project_order)
             return self._project(conn, project_id)
 
     def update_project(self, project_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -530,6 +563,32 @@ class StoreManager:
             conn.execute("UPDATE projects SET name=?,description=?,color=?,archived=? WHERE id=?",
                          (name, description, color, int(archived), project_id))
             return self._project(conn, project_id)
+
+    def move_project(self, project_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        project_id = _id(project_id, "分類ID")
+        if body.keys() - {"before_id"} or "before_id" not in body:
+            raise AppError("分類の並べ替え内容が正しくありません。")
+        before_id = body["before_id"]
+        if before_id is not None:
+            before_id = _id(before_id, "移動先の分類ID")
+        with self.session(write=True) as conn:
+            order = self._project_order(conn)
+            if project_id not in order:
+                raise AppError("リストが見つかりません。", 404)
+            if before_id is not None and before_id not in order:
+                raise AppError("移動先のリストが見つかりません。", 404)
+            if project_id != UNASSIGNED_ID and self._project(conn, project_id)["archived"]:
+                raise AppError("アーカイブ中の分類は並べ替えできません。")
+            if before_id is not None and before_id != UNASSIGNED_ID and self._project(conn, before_id)["archived"]:
+                raise AppError("アーカイブ中の分類を移動先には指定できません。")
+            if before_id == project_id:
+                return {"project_order": order}
+            reordered = [item for item in order if item != project_id]
+            index = len(reordered) if before_id is None else reordered.index(before_id)
+            reordered.insert(index, project_id)
+            if reordered != order:
+                self._save_project_order(conn, reordered)
+            return {"project_order": reordered}
 
     @staticmethod
     def _ensure_task_list(conn: sqlite3.Connection, project_id: str) -> None:
@@ -776,6 +835,7 @@ class StoreManager:
                 conn.execute("""INSERT INTO app_meta(key,value) VALUES('collapsed_projects',?)
                                 ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
                              (json.dumps(rows["ui_settings"]["collapsed_projects"], ensure_ascii=False),))
+                self._save_project_order(conn, rows["ui_settings"]["project_order"])
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -960,12 +1020,33 @@ def _validate_import(value: dict[str, Any]) -> dict[str, Any]:
             raise AppError("JSONの履歴が存在しないタスクを参照しています。")
         result["events"].append(item)
     ui_settings = value.get("ui_settings", {})
-    if not isinstance(ui_settings, dict) or ui_settings.keys() - {"collapsed_projects"}:
+    if not isinstance(ui_settings, dict) or ui_settings.keys() - {"collapsed_projects", "project_order"}:
         raise AppError("JSONの画面設定が正しくありません。")
     collapsed_projects = StoreManager._collapsed_projects(ui_settings.get("collapsed_projects", []))
     if any(project_id not in pids and project_id != UNASSIGNED_ID for project_id in collapsed_projects):
         raise AppError("JSONの画面設定が存在しないリストを参照しています。")
-    result["ui_settings"] = {"collapsed_projects": collapsed_projects}
+    default_order = [UNASSIGNED_ID, *(item["id"] for item in result["projects"]
+                                     if item["id"] != UNASSIGNED_ID)]
+    known_projects = pids | {UNASSIGNED_ID}
+    if "project_order" in ui_settings:
+        raw_order = ui_settings["project_order"]
+        if not isinstance(raw_order, list) or len(raw_order) > 100000:
+            raise AppError("JSONのproject_orderは分類IDの一覧で指定してください。")
+        project_order: list[str] = []
+        seen_order: set[str] = set()
+        for item in raw_order:
+            project_id = _id(item, "分類ID")
+            if project_id not in known_projects:
+                raise AppError("JSONの並び順が存在しない分類を参照しています。")
+            if project_id in seen_order:
+                raise AppError("JSONの並び順に重複した分類があります。")
+            seen_order.add(project_id)
+            project_order.append(project_id)
+        project_order.extend(item for item in default_order if item not in seen_order)
+    else:
+        project_order = default_order
+    result["ui_settings"] = {"collapsed_projects": collapsed_projects,
+                             "project_order": project_order}
     return result
 
 
@@ -1095,6 +1176,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             store = self.server.store
             if method == "POST" and path == "/api/projects":
                 self._json(201, store.create_project(body))
+            elif method == "POST" and (m := re.fullmatch(r"/api/projects/([^/]+)/move", path)):
+                self._json(200, store.move_project(urllib.parse.unquote(m.group(1)), body))
             elif method == "PATCH" and (m := re.fullmatch(r"/api/projects/([^/]+)", path)):
                 self._json(200, store.update_project(urllib.parse.unquote(m.group(1)), body))
             elif method == "POST" and path == "/api/tasks":
@@ -1194,7 +1277,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         return 0
     try:
         from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
-        from PySide6.QtGui import QIcon
+        from PySide6.QtGui import QFont, QFontMetrics, QIcon
         from PySide6.QtWebChannel import QWebChannel
         from PySide6.QtWebEngineCore import QWebEnginePage
         from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -1212,6 +1295,13 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
     app.setApplicationName("ToDoTaskManager")
 
     class MainWindow(QMainWindow):
+        initial_fit_done = False
+
+        def resizeEvent(self, event: Any) -> None:
+            if self.isVisible() and event.spontaneous():
+                self.initial_fit_done = True
+            super().resizeEvent(event)
+
         def closeEvent(self, event: Any) -> None:
             event.accept()
             app.quit()
@@ -1228,6 +1318,19 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         @Slot(result=str)
         def getTheme(self) -> str:
             return server.store.theme
+
+        @Slot(int, result=int)
+        def fitInitialHeight(self, content_height: int) -> int:
+            if not self.window.initial_fit_done:
+                self.window.initial_fit_done = True
+                area = self.window.screen().availableGeometry()
+                limit = max(self.window.minimumHeight(), int(area.height() * .8))
+                height = max(self.window.minimumHeight(), min(content_height, limit))
+                self.window.resize(self.window.width(), height)
+                frame = self.window.frameGeometry()
+                if frame.bottom() > area.bottom():
+                    self.window.move(self.window.x(), max(area.top(), area.bottom() - frame.height() + 1))
+            return self.window.height()
 
         @Slot(result=str)
         def chooseFile(self) -> str:
@@ -1263,8 +1366,26 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
 
     window = MainWindow()
     window.setWindowTitle("ToDoTaskManager")
-    window.resize(1440, 920)
-    window.setMinimumSize(980, 680)
+    area = window.screen().availableGeometry()
+    window.setMinimumSize(min(480, area.width()), min(300, area.height()))
+    try:
+        state = server.store.get_state()
+    except AppError:
+        state = {"projects": [], "tasks": [], "ui_settings": {}}
+    projects = [p for p in state["projects"] if not p["archived"] and p["id"] != UNASSIGNED_ID]
+    project_ids = {p["id"] for p in projects} | {UNASSIGNED_ID}
+    collapsed = set(state.get("ui_settings", {}).get("collapsed_projects", []))
+    tasks = [t for t in state["tasks"] if t["status"] != "done" and t["project_id"] in project_ids - collapsed]
+    font = QFont("Yu Gothic UI")
+    font.setPixelSize(13)
+    metrics = QFontMetrics(font)
+    text_width = max([metrics.horizontalAdvance(t["title"]) for t in tasks]
+                     + [metrics.horizontalAdvance(p["name"]) for p in projects] + [0])
+    width = min(max(580, text_width + 190), 820, max(480, int(area.width() * .85)))
+    estimated_height = 150 + len(project_ids) * 50 + len(project_ids - collapsed) * 34 + len(tasks) * 40
+    height = min(max(300, estimated_height), max(300, int(area.height() * .8)))
+    window.resize(width, height)
+    window.move(area.center().x() - width // 2, area.center().y() - height // 2)
     view = QWebEngineView(window)
     view.setPage(LocalPage(view))
     channel = QWebChannel(view.page())

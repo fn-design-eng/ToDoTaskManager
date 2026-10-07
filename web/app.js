@@ -36,6 +36,7 @@ const inlineDrafts = new Map();
 const inlineSaves = new Map();
 const quickDrafts = new Map();
 let folding = false;
+let initialWindowFitted = false;
 
 function captureDetailDraft(){
   const id=$('#detail-panel').dataset.detailTaskId;
@@ -74,7 +75,11 @@ function notify(message, actionLabel='', action=null) {
   toastTimer=setTimeout(()=>$('#toast-root').replaceChildren(),action?12000:6500);
 }
 async function mutate(path,method,body,message){const result=await api(path,method,body);await refresh();if(message)notify(message);return result;}
-const allProjects = () => [UNASSIGNED,...data.projects.filter(p=>p.id!==UNASSIGNED.id)];
+const allProjects = () => {
+  const projects=[UNASSIGNED,...data.projects.filter(p=>p.id!==UNASSIGNED.id)];
+  const order=new Map((data.ui_settings?.project_order||[]).map((id,index)=>[id,index]));
+  return projects.sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
+};
 const projectFor = task => allProjects().find(p=>p.id===task.project_id);
 const activeProjects = () => allProjects().filter(p=>!p.archived);
 const activeTasks = () => data.tasks.filter(t=>t.status!=='done' && !projectFor(t)?.archived);
@@ -93,9 +98,9 @@ async function toggleGroup(id){
   if(next.has(id))next.delete(id);else next.add(id);
   try{
     if(ui.selected&&data.tasks.find(t=>t.id===ui.selected)?.project_id===id){await saveTaskDraft(ui.selected);ui.selected=null;}
-    data.ui_settings={collapsed_projects:[...next]};renderContent();
-    await api('ui-settings','POST',data.ui_settings);
-  }catch(e){data.ui_settings={collapsed_projects:previous};renderContent();notify(e.message);}
+    data.ui_settings={...data.ui_settings,collapsed_projects:[...next]};renderContent();
+    await api('ui-settings','POST',{collapsed_projects:[...next]});
+  }catch(e){data.ui_settings={...data.ui_settings,collapsed_projects:previous};renderContent();notify(e.message);}
   finally{folding=false;}
 }
 async function saveInlineTitle(id){
@@ -159,7 +164,7 @@ function applyTheme(theme){
   data.theme=theme==='dark'?'dark':'light';
   document.documentElement.dataset.theme=data.theme;
   document.querySelector('meta[name="color-scheme"]').content=data.theme;
-  const label=data.theme==='dark'?'ダーク · Windows設定':'通常 · Windows設定';
+  const label=data.theme==='dark'?'ダーク':'通常';
   $('#theme-status').innerHTML=icon(data.theme==='dark'?'moon':'sun')+`<span>${label}</span>`;
 }
 function renderNav(){
@@ -170,7 +175,7 @@ function taskRow(t){
   const title=inlineDrafts.get(t.id)??t.title;
   const date=t.due_date?`<span class="due-label ${t.due_date<today()?'overdue':''}">${dateLabel(t.due_date)}</span>`:'';
   const memo=t.description||commentsFor(t.id).length||linksFor(t.id).length;
-  return `<div class="task-item"><div class="task-row ${ui.selected===t.id?'selected':''}" data-task-id="${esc(t.id)}"><button class="drag-handle icon-button" data-drag-task="${esc(t.id)}" aria-label="${esc(t.title)}を移動" title="ドラッグで移動・上下キーで並べ替え">${icon('grip')}</button><button class="complete-button" data-action="complete" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了" title="完了">${icon('check')}</button><input class="task-inline-title" data-inline-title="${esc(t.id)}" aria-label="タスク名" maxlength="300" value="${esc(title)}">${date}<button class="task-details text-button" data-action="toggle-detail" data-id="${esc(t.id)}" aria-expanded="${ui.selected===t.id}">${memo?'メモ':'詳細'}${icon('arrow')}</button></div><div class="task-detail-slot" data-detail-slot="${esc(t.id)}"></div></div>`;
+  return `<div class="task-item"><div class="task-row ${ui.selected===t.id?'selected':''}" data-task-id="${esc(t.id)}"><button class="drag-handle icon-button" data-drag-task="${esc(t.id)}" aria-label="${esc(t.title)}を移動" title="ドラッグで移動・上下キーで並べ替え">${icon('grip')}</button><button class="complete-button" data-action="complete" data-id="${esc(t.id)}" aria-label="${esc(t.title)}を完了" title="完了にする"></button><input class="task-inline-title" data-inline-title="${esc(t.id)}" aria-label="タスク名" maxlength="300" title="${esc(title)}" value="${esc(title)}">${date}<button class="task-details text-button" data-action="toggle-detail" data-id="${esc(t.id)}" aria-expanded="${ui.selected===t.id}">${memo?'メモ':'詳細'}${icon('arrow')}</button></div><div class="task-detail-slot" data-detail-slot="${esc(t.id)}"></div></div>`;
 }
 function renderContent(){
   captureDetailDraft();
@@ -184,7 +189,7 @@ function renderContent(){
     const projects=activeProjects().filter(p=>(!ui.project||p.id===ui.project)&&(!ui.search||tasks.some(t=>t.project_id===p.id)));
     html=projects.map(p=>{
       const items=tasks.filter(t=>t.project_id===p.id);const closed=folded.has(p.id);
-      return `<section class="project-group ${closed?'collapsed':''}" data-project-id="${esc(p.id)}"><div class="group-header"><button class="group-heading" data-action="toggle-group" data-id="${esc(p.id)}" aria-expanded="${!closed}" aria-controls="group-${esc(p.id)}"><span class="group-toggle-icon">${icon('arrow')}</span><h2>${esc(p.name)}</h2><span class="group-count">${items.length}</span></button><div class="group-actions"><button class="icon-button" data-action="project-links" data-id="${esc(p.id)}" title="分類の資料" aria-label="${esc(p.name)}の資料">${icon('folder')}</button>${p.id===UNASSIGNED.id?'':`<button class="icon-button" data-action="edit-project" data-id="${esc(p.id)}" title="分類を編集" aria-label="${esc(p.name)}を編集">${icon('edit')}</button>`}</div></div><div class="group-body" id="group-${esc(p.id)}" ${closed?'hidden':''}><div class="task-list">${items.map(taskRow).join('')}</div><form class="quick-task-add" data-project-id="${esc(p.id)}"><input name="title" aria-label="${esc(p.name)}にタスクを追加" placeholder="タスクを追加" maxlength="300" autocomplete="off" value="${esc(quickDrafts.get(p.id)||'')}"><button type="submit" class="text-button">追加</button></form></div></section>`;
+      return `<section class="project-group ${closed?'collapsed':''}" data-project-id="${esc(p.id)}" style="--project-color:${esc(p.color)}"><div class="group-header"><button class="project-drag-handle drag-handle icon-button" data-drag-project="${esc(p.id)}" aria-label="${esc(p.name)}の分類を移動" title="分類をドラッグで移動・上下キーで並べ替え">${icon('grip')}</button><button class="group-heading" data-action="toggle-group" data-id="${esc(p.id)}" aria-expanded="${!closed}" aria-controls="group-${esc(p.id)}"><span class="group-toggle-icon">${icon('arrow')}</span><h2>${esc(p.name)}</h2><span class="group-count">${items.length}</span></button><div class="group-actions"><button class="icon-button" data-action="project-links" data-id="${esc(p.id)}" title="分類の資料" aria-label="${esc(p.name)}の資料">${icon('folder')}</button>${p.id===UNASSIGNED.id?'':`<button class="icon-button" data-action="edit-project" data-id="${esc(p.id)}" title="分類を編集" aria-label="${esc(p.name)}を編集">${icon('edit')}</button>`}</div></div><div class="group-body" id="group-${esc(p.id)}" ${closed?'hidden':''}><div class="task-list">${items.map(taskRow).join('')}</div><form class="quick-task-add" data-project-id="${esc(p.id)}"><input name="title" aria-label="${esc(p.name)}にタスクを追加" placeholder="タスクを追加" maxlength="300" autocomplete="off" value="${esc(quickDrafts.get(p.id)||'')}"><button type="submit" class="text-button">追加</button></form></div></section>`;
     }).join('')||(ui.search?'<p class="empty-state">該当するタスクはありません</p>':'');
   }
   $('#task-content').innerHTML=html;
@@ -252,7 +257,7 @@ async function selectStorage(action){
   if(!path)return;
   await api('storage','POST',{path,action});clearDetailDrafts();ui.project=null;ui.selected=null;ui.view='all';ui.filter='all';ui.search='';$('#search').value='';closeModal();await refresh();notify('保存先を設定しました。次回もこのファイルを開きます。');
 }
-function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>行の左端をドラッグして並べ替え・分類間移動。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細項目の変更は「変更を保存」で保存します。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
+function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>タスク行の左端をドラッグして並べ替え・分類間移動。分類見出しの左端をドラッグすると分類の順序を変更します。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細項目の変更は「変更を保存」で保存します。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
 async function complete(id){await saveTaskDraft(id);const previous=data.tasks.find(t=>t.id===id)?.status||'todo';await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'done'});if(ui.selected===id)ui.selected=null;await refresh();notify('完了しました','取り消す',()=>mutate(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:previous}));}
 async function restore(id){await saveTaskDraft(id);const t=data.tasks.find(t=>t.id===id);const p=projectFor(t);if(p?.archived)await api(`projects/${encodeURIComponent(p.id)}`,'PATCH',{archived:false});await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'todo'});ui.selected=null;await refresh();notify('タスクを再開しました');}
 document.addEventListener('click',async event=>{
@@ -339,4 +344,17 @@ async function initNative(){
 themeQuery.addEventListener('change',event=>{if(!nativeTheme)applyTheme(event.matches?'dark':'light');});
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 $('#brand-icon').innerHTML=icon('check');
-(async()=>{try{await initNative();await refresh();}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" onclick="location.reload()">再読み込み</button></div>`;notify(e.message);}})();
+(async()=>{try{await initNative();await refresh();fitInitialWindow();}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" onclick="location.reload()">再読み込み</button></div>`;notify(e.message);}})();
+
+// 起動時だけ内容に合わせる。編集中や手動リサイズ後にはサイズを変えない。
+function fitInitialWindow(){
+  if(!native?.fitInitialHeight){initialWindowFitted=true;return;}
+  requestAnimationFrame(()=>{
+    const main=$('#main');const last=$('.new-group');
+    const styles=getComputedStyle(main);
+    const contentBottom=last.hidden?$('#task-content').getBoundingClientRect().bottom:last.getBoundingClientRect().bottom+parseFloat(getComputedStyle(last).marginBottom);
+    const mainHeight=contentBottom-main.getBoundingClientRect().top+parseFloat(styles.paddingBottom);
+    const chrome=['.topbar','.statusbar','#recovery-banner'].reduce((height,selector)=>height+$(selector).getBoundingClientRect().height,0);
+    native.fitInitialHeight(Math.ceil(mainHeight+chrome+2),()=>{initialWindowFitted=true;});
+  });
+}
