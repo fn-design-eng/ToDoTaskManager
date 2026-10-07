@@ -4,6 +4,10 @@
 
 公開準備時には、バックエンドの全13テストとJavaScript構文チェックも成功。Git履歴と公開ZIPにデータベース・保存先設定・認証情報の典型的な形式がないことを確認しました。対応するQt・PySide6ソースは公式SHA-256と照合し、Qt WebEngine・Chromium・shiboken6のソース収録を確認しています。以下は実装完了時のUI検証記録です。
 
+[v0.2.3 Release](https://github.com/fn-design-eng/ToDoTaskManager/releases/tag/v0.2.3) の公開後、全7添付ファイルへ未認証でアクセスできることを確認しました。Windows版ZIPを未認証でダウンロードし、SHA-256が公開前の `477f96977b840d655e58d4f1aedec4365e77a7931943535cd0bae045abdd9b32` と一致。対応ソースを含む全添付のGitHub側SHA-256もローカルの値と一致しています。
+
+GitHub Actionsの初回実行は英語版Windowsの日本語ログ出力で文字コードエラーになりました。CIのPython入出力をUTF-8に固定し、[再実行](https://github.com/fn-design-eng/ToDoTaskManager/actions/runs/37652720176)でテスト・Windows EXE/ZIPビルド・成果物保存まで成功しました。配布ZIPとv0.2.3タグは実装完了時の内容を維持しています。
+
 - `scripts/check_detail_window.py --exe dist/0.2.3/ToDoTaskManager/ToDoTaskManager.exe` 成功。一時DBのみ使用し、利用者データと保存先設定は変更していません。
 - 一覧の詳細ボタンから、別のQt WebEngineウィンドウが同じ認証・データで開くことを確認。詳細の開閉と完了操作の間、メイン画面の内側・外側の寸法は変化なし。
 - 短いメモでは詳細全体と末尾の日時がスクロールなしで表示されることを確認。「その他」の開閉、コメント・資料・記録タブの切り替え後も内容に高さが追従。
