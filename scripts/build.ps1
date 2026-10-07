@@ -3,11 +3,11 @@ $ErrorActionPreference = 'Stop'
 $taskRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location $taskRoot
 try {
-    $taskVersion = '0.1.2'
+    $taskVersion = '0.2.0'
     $taskDistRoot = Join-Path $taskRoot ('dist\' + $taskVersion)
     $taskDist = Join-Path $taskDistRoot 'ToDoTaskManager'
     $taskRelease = Join-Path $taskRoot 'release'
-    $taskArchive = Join-Path $taskRelease 'ToDoTaskManager-0.1.2-windows-x64.zip'
+    $taskArchive = Join-Path $taskRelease 'ToDoTaskManager-0.2.0-windows-x64.zip'
     if ((Test-Path -LiteralPath $taskArchive) -or (Test-Path -LiteralPath ($taskArchive + '.sha256'))) {
         throw '同じ版のZIPが既にあります。完成済みの配布物を残し、新しい版のファイル名に変更してください。'
     }

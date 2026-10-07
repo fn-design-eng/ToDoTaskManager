@@ -6,7 +6,7 @@ import sys
 def audit(folder: Path) -> None:
     required = (
         "ToDoTaskManager.exe", "_internal/web/index.html", "_internal/web/app.js",
-        "_internal/web/styles.css", "_internal/web/calendar.js", "_internal/web/select.js", "_internal/web/links.js",
+        "_internal/web/styles.css", "_internal/web/notebook.css", "_internal/web/reorder.js", "_internal/web/calendar.js", "_internal/web/select.js", "_internal/web/links.js",
         "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
         "licenses/third-party/LGPL-3.0.txt", "licenses/third-party/GPL-3.0.txt",
         "licenses/third-party/qt-runtime/manifest.json",
@@ -41,4 +41,4 @@ def audit(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    audit(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/0.1.2/ToDoTaskManager"))
+    audit(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/0.2.0/ToDoTaskManager"))

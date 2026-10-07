@@ -71,6 +71,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+-- Keep task ordering in a side table so legacy positional INSERTs into tasks remain compatible.
+CREATE TABLE IF NOT EXISTS task_order (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS comments (
     id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     body TEXT NOT NULL, created_at TEXT NOT NULL
@@ -165,6 +170,40 @@ def initialize_database(path: Path) -> None:
     try:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+    finally:
+        conn.close()
+    _ensure_task_order_schema(path)
+
+
+def _ensure_task_order_schema(path: Path) -> None:
+    """Add ordering storage and seed it from the legacy task display order."""
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS task_order (
+            task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL
+        )""")
+        next_by_project: dict[str, int] = {}
+        existing = conn.execute("""SELECT t.project_id, MAX(o.sort_order)
+                                     FROM tasks t JOIN task_order o ON o.task_id=t.id
+                                     GROUP BY t.project_id""").fetchall()
+        for project_id, maximum in existing:
+            next_by_project[project_id] = int(maximum) + 1
+        missing = conn.execute("""SELECT t.id, t.project_id FROM tasks t
+                                  LEFT JOIN task_order o ON o.task_id=t.id
+                                  WHERE o.task_id IS NULL
+                                  ORDER BY CASE WHEN t.due_date='' THEN 1 ELSE 0 END,
+                                           t.due_date, t.created_at DESC, t.id""").fetchall()
+        for task_id, project_id in missing:
+            sort_order = next_by_project.get(project_id, 0)
+            conn.execute("INSERT INTO task_order(task_id,sort_order) VALUES(?,?)", (task_id, sort_order))
+            next_by_project[project_id] = sort_order + 1
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -299,6 +338,10 @@ class StoreManager:
         self.qt_theme_source = False
         if not self.recovery:
             validate_database(self.path)
+            try:
+                _ensure_task_order_schema(self.path)
+            except sqlite3.DatabaseError as exc:
+                raise AppError("タスクの並び順を保存する準備ができません。保存先を確認してください。", 409) from exc
 
     @classmethod
     def from_args(cls, db_arg: str | None, demo: bool) -> "StoreManager":
@@ -380,27 +423,85 @@ class StoreManager:
 
     @staticmethod
     def _task(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
-        row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        row = conn.execute("""SELECT t.*, COALESCE(o.sort_order,0) AS sort_order
+                               FROM tasks t LEFT JOIN task_order o ON o.task_id=t.id WHERE t.id=?""",
+                           (task_id,)).fetchone()
         if row is None:
             raise AppError("タスクが見つかりません。", 404)
         return _dict(row)
 
+    @staticmethod
+    def _next_task_order(conn: sqlite3.Connection, project_id: str) -> int:
+        return int(conn.execute("""SELECT COALESCE(MAX(o.sort_order),-1)+1
+                                  FROM tasks t JOIN task_order o ON o.task_id=t.id
+                                  WHERE t.project_id=?""", (project_id,)).fetchone()[0])
+
+    @staticmethod
+    def _ordered_task_ids(conn: sqlite3.Connection, project_id: str) -> list[str]:
+        return [row["id"] for row in conn.execute("""SELECT t.id FROM tasks t
+            LEFT JOIN task_order o ON o.task_id=t.id WHERE t.project_id=?
+            ORDER BY COALESCE(o.sort_order,0), t.created_at DESC, t.id""", (project_id,))]
+
+    @staticmethod
+    def _write_task_order(conn: sqlite3.Connection, task_ids: list[str]) -> None:
+        conn.executemany("UPDATE task_order SET sort_order=? WHERE task_id=?",
+                         ((index, task_id) for index, task_id in enumerate(task_ids)))
+
+    @staticmethod
+    def _collapsed_projects(value: Any) -> list[str]:
+        if not isinstance(value, list) or len(value) > 100000:
+            raise AppError("「collapsed_projects」は分類IDの一覧で指定してください。")
+        result: list[str] = []
+        seen: set[str] = set()
+        for project_id in value:
+            project_id = _id(project_id, "分類ID")
+            if project_id not in seen:
+                seen.add(project_id)
+                result.append(project_id)
+        return result
+
     def get_state(self) -> dict[str, Any]:
         if self.recovery:
             projects, tasks, comments, links, events = [], [], [], [], []
+            ui_settings = {"collapsed_projects": []}
         else:
             with self.session() as conn:
                 projects = [_dict(row) for row in conn.execute("SELECT * FROM projects ORDER BY created_at,name")]
                 for item in projects:
                     item["archived"] = bool(item["archived"])
-                tasks = [_dict(row) for row in conn.execute("SELECT * FROM tasks ORDER BY CASE WHEN due_date='' THEN 1 ELSE 0 END,due_date,created_at DESC")]
+                tasks = [_dict(row) for row in conn.execute("""SELECT t.*, COALESCE(o.sort_order,0) AS sort_order
+                    FROM tasks t LEFT JOIN task_order o ON o.task_id=t.id
+                    ORDER BY CASE WHEN t.due_date='' THEN 1 ELSE 0 END,
+                             t.due_date, t.created_at DESC, t.id""")]
                 comments = [_dict(row) for row in conn.execute("SELECT * FROM comments ORDER BY created_at DESC")]
                 links = [_dict(row) for row in conn.execute("SELECT * FROM links ORDER BY created_at DESC")]
                 events = [_dict(row) for row in conn.execute("SELECT * FROM events ORDER BY created_at DESC")]
+                ui_row = conn.execute("SELECT value FROM app_meta WHERE key='collapsed_projects'").fetchone()
+                try:
+                    collapsed = json.loads(ui_row["value"]) if ui_row else []
+                    if not isinstance(collapsed, list) or any(not isinstance(item, str) for item in collapsed):
+                        collapsed = []
+                except (TypeError, ValueError):
+                    collapsed = []
+                allowed_projects = {item["id"] for item in projects} | {UNASSIGNED_ID}
+                ui_settings = {"collapsed_projects": [item for item in collapsed if item in allowed_projects]}
         theme = self.theme if self.qt_theme_source else _system_theme()
         return {"projects": projects, "tasks": tasks, "comments": comments, "links": links, "events": events,
-                "demo": self.demo, "storage": {"path": str(self.path), "recovery": self.recovery},
+                "ui_settings": ui_settings, "demo": self.demo,
+                "storage": {"path": str(self.path), "recovery": self.recovery},
                 "startup_error": self.startup_error, "theme": theme}
+
+    def update_ui_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        if body.keys() - {"collapsed_projects"} or "collapsed_projects" not in body:
+            raise AppError("画面設定の更新内容が正しくありません。")
+        collapsed = self._collapsed_projects(body["collapsed_projects"])
+        with self.session(write=True) as conn:
+            allowed_projects = {row["id"] for row in conn.execute("SELECT id FROM projects")} | {UNASSIGNED_ID}
+            collapsed = [project_id for project_id in collapsed if project_id in allowed_projects]
+            conn.execute("""INSERT INTO app_meta(key,value) VALUES('collapsed_projects',?)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                         (json.dumps(collapsed, ensure_ascii=False),))
+        return {"collapsed_projects": collapsed}
 
     def create_project(self, body: dict[str, Any]) -> dict[str, Any]:
         name = _text(body.get("name"), "リスト名", limit=200, required=True)
@@ -451,10 +552,12 @@ class StoreManager:
         completed = timestamp if status == "done" else None
         with self.session(write=True) as conn:
             self._ensure_task_list(conn, project_id)
+            sort_order = self._next_task_order(conn, project_id)
             try:
                 conn.execute("""INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at)
                                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                              (task_id, project_id, title, description, status, priority, due, timestamp, timestamp, completed))
+                conn.execute("INSERT INTO task_order(task_id,sort_order) VALUES(?,?)", (task_id, sort_order))
             except sqlite3.IntegrityError as exc:
                 if conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
                     raise AppError("指定したリストが見つかりません。", 404) from exc
@@ -481,6 +584,9 @@ class StoreManager:
                 raise AppError("優先度が正しくありません。")
             due = _due_date(body.get("due_date", old["due_date"]))
             timestamp = now_iso()
+            sort_order = old["sort_order"]
+            if project_id != old["project_id"]:
+                sort_order = self._next_task_order(conn, project_id)
             completed = old["completed_at"]
             if old["status"] != "done" and status == "done":
                 completed = timestamp
@@ -490,6 +596,8 @@ class StoreManager:
                 conn.execute("""UPDATE tasks SET project_id=?,title=?,description=?,status=?,priority=?,due_date=?,updated_at=?,completed_at=?
                                 WHERE id=?""",
                              (project_id, title, description, status, priority, due, timestamp, completed, task_id))
+                if project_id != old["project_id"]:
+                    conn.execute("UPDATE task_order SET sort_order=? WHERE task_id=?", (sort_order, task_id))
             except sqlite3.IntegrityError as exc:
                 if conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
                     raise AppError("指定したリストが見つかりません。", 404) from exc
@@ -498,6 +606,53 @@ class StoreManager:
                 text = f"ステータスを「{STATUS_LABELS[old['status']]}」から「{STATUS_LABELS[status]}」に変更しました。"
                 conn.execute("INSERT INTO events(id,task_id,kind,body,created_at) VALUES(?,?,'status',?,?)",
                              (new_id(), task_id, text, timestamp))
+            return self._task(conn, task_id)
+
+    def move_task(self, task_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        task_id = _id(task_id, "タスクID")
+        if body.keys() - {"project_id", "before_id"} or "project_id" not in body or "before_id" not in body:
+            raise AppError("タスクの移動先が正しくありません。")
+        project_id = _id(body["project_id"], "リストID")
+        before_id = None if body["before_id"] is None else _id(body["before_id"], "移動先タスクID")
+        with self.session(write=True) as conn:
+            task = self._task(conn, task_id)
+            if task["status"] == "done":
+                raise AppError("完了したタスクは移動できません。", 409)
+            self._ensure_task_list(conn, project_id)
+            target_project = self._project(conn, project_id)
+            if target_project["archived"]:
+                raise AppError("アーカイブ済みのリストには移動できません。", 409)
+            if before_id == task_id:
+                raise AppError("移動先の位置が正しくありません。")
+            if before_id is not None:
+                before = conn.execute("SELECT id,project_id,status FROM tasks WHERE id=?", (before_id,)).fetchone()
+                if before is None:
+                    raise AppError("移動先のタスクが見つかりません。", 404)
+                if before["project_id"] != project_id or before["status"] == "done":
+                    raise AppError("移動先の位置が正しくありません。")
+
+            source_ids = self._ordered_task_ids(conn, task["project_id"])
+            destination_ids = source_ids if project_id == task["project_id"] else self._ordered_task_ids(conn, project_id)
+            original_ids = list(source_ids)
+            source_ids.remove(task_id)
+            destination_ids = [item for item in destination_ids if item != task_id]
+            index = len(destination_ids) if before_id is None else destination_ids.index(before_id)
+            destination_ids.insert(index, task_id)
+
+            if project_id == task["project_id"]:
+                if destination_ids == original_ids:
+                    return self._task(conn, task_id)
+                self._write_task_order(conn, destination_ids)
+            else:
+                source_project = self._project(conn, task["project_id"])
+                timestamp = now_iso()
+                conn.execute("UPDATE tasks SET project_id=?,updated_at=? WHERE id=?",
+                             (project_id, timestamp, task_id))
+                self._write_task_order(conn, source_ids)
+                self._write_task_order(conn, destination_ids)
+                event_text = f"分類を「{source_project['name']}」から「{target_project['name']}」へ移動しました。"
+                conn.execute("INSERT INTO events(id,task_id,kind,body,created_at) VALUES(?,?,'moved',?,?)",
+                             (new_id(), task_id, event_text, timestamp))
             return self._task(conn, task_id)
 
     def create_comment(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -535,6 +690,8 @@ class StoreManager:
         with self.session(write=True) as conn:
             if task_id and conn.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone() is None:
                 raise AppError("タスクが見つかりません。", 404)
+            if project_id == UNASSIGNED_ID:
+                self._ensure_task_list(conn, project_id)
             if project_id and conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
                 raise AppError("リストが見つかりません。", 404)
             conn.execute("INSERT INTO links(id,project_id,task_id,label,target,kind,created_at) VALUES(?,?,?,?,?,?,?)",
@@ -559,7 +716,7 @@ class StoreManager:
         if state["storage"]["recovery"]:
             raise AppError("保存先データベースを開いてからエクスポートしてください。", 409)
         return {"format": APP_FORMAT, "version": APP_VERSION,
-                **{key: state[key] for key in ("projects", "tasks", "comments", "links", "events", "demo")}}
+                **{key: state[key] for key in ("projects", "tasks", "comments", "links", "events", "demo", "ui_settings")}}
 
     def _backup_locked(self) -> Path:
         backup_dir = self.path.parent / "backups"
@@ -608,13 +765,17 @@ class StoreManager:
                                  (r["id"], r["name"], r["description"], r["color"], int(r["archived"]), r["created_at"]))
                 for r in rows["tasks"]:
                     keys = ("id", "project_id", "title", "description", "status", "priority", "due_date", "created_at", "updated_at", "completed_at")
-                    conn.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)", tuple(r[k] for k in keys))
+                    conn.execute("INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?)", tuple(r[k] for k in keys))
+                    conn.execute("INSERT INTO task_order(task_id,sort_order) VALUES(?,?)", (r["id"], r["sort_order"]))
                 for r in rows["comments"]:
                     conn.execute("INSERT INTO comments VALUES(?,?,?,?)", tuple(r[k] for k in ("id", "task_id", "body", "created_at")))
                 for r in rows["links"]:
                     conn.execute("INSERT INTO links VALUES(?,?,?,?,?,?,?)", tuple(r[k] for k in ("id", "project_id", "task_id", "label", "target", "kind", "created_at")))
                 for r in rows["events"]:
                     conn.execute("INSERT INTO events VALUES(?,?,?,?,?)", tuple(r[k] for k in ("id", "task_id", "kind", "body", "created_at")))
+                conn.execute("""INSERT INTO app_meta(key,value) VALUES('collapsed_projects',?)
+                                ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                             (json.dumps(rows["ui_settings"]["collapsed_projects"], ensure_ascii=False),))
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -637,6 +798,10 @@ class StoreManager:
             created = False
             if action == "open":
                 validate_database(path)
+                try:
+                    _ensure_task_order_schema(path)
+                except sqlite3.DatabaseError as exc:
+                    raise AppError("タスクの並び順を保存する準備ができません。保存先を確認してください。", 409) from exc
             else:
                 if path.exists():
                     raise AppError("同じ名前のファイルがすでにあります。既存ファイルは上書きしません。別の名前を指定してください。", 409)
@@ -686,9 +851,11 @@ class StoreManager:
                 status = statuses[i]
                 due = (dt.date.today() + dt.timedelta(days=i - 3)).isoformat() if i not in (2, 7) else ""
                 pid = project_ids[0 if i < 3 else 1 if i < 6 else 2]
-                conn.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)",
+                sort_order = sum(1 for earlier in range(i) if project_ids[0 if earlier < 3 else 1 if earlier < 6 else 2] == pid)
+                conn.execute("INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                              (tid, pid, title, f"{title}。関係者へ共有し、完了後に記録を残します。", status,
                               "high" if i in (0, 3, 6) else "normal", due, created, created, created if status == "done" else None))
+                conn.execute("INSERT INTO task_order(task_id,sort_order) VALUES(?,?)", (tid, sort_order))
                 conn.execute("INSERT INTO events VALUES(?,?,?,?,?)", (new_id(), tid, "created", "タスクを作成しました。", created))
                 if i in (0, 4, 6):
                     conn.execute("INSERT INTO comments VALUES(?,?,?,?)",
@@ -699,14 +866,14 @@ class StoreManager:
                          (new_id(), task_ids[-1], "共有フォルダー", str(APP_DIR), now_iso()))
 
 
-def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _validate_import(value: dict[str, Any]) -> dict[str, Any]:
     fields = ("projects", "tasks", "comments", "links", "events")
     for field in fields:
         if not isinstance(value.get(field), list) or len(value[field]) > 100000:
             raise AppError(f"JSONの{field}項目が正しくありません。")
     if "demo" in value and not isinstance(value["demo"], bool):
         raise AppError("JSONのdemo項目が正しくありません。")
-    result: dict[str, list[dict[str, Any]]] = {name: [] for name in fields}
+    result: dict[str, Any] = {name: [] for name in fields}
     seen: dict[str, set[str]] = {name: set() for name in fields}
 
     def ident(group: str, row: Any) -> str:
@@ -728,6 +895,7 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         result["projects"].append(item)
     pids = {r["id"] for r in result["projects"]}
 
+    fallback_orders: dict[str, int] = {}
     for r in value["tasks"]:
         item = {"id": ident("tasks", r), "project_id": _id(r.get("project_id"), "リストID"),
                 "title": _text(r.get("title"), "タスク名", limit=300, required=True),
@@ -736,6 +904,12 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                 "due_date": _due_date(r.get("due_date", "")),
                 "created_at": _timestamp(r.get("created_at"), "作成日時"),
                 "updated_at": _timestamp(r.get("updated_at"), "更新日時"), "completed_at": r.get("completed_at")}
+        fallback_order = fallback_orders.get(item["project_id"], 0)
+        sort_order = r.get("sort_order", fallback_order)
+        if type(sort_order) is not int or sort_order < 0:
+            raise AppError("JSONのタスクのsort_orderが正しくありません。")
+        item["sort_order"] = sort_order
+        fallback_orders[item["project_id"]] = fallback_order + 1
         if item["project_id"] not in pids:
             raise AppError("JSONのタスクが存在しないリストを参照しています。")
         if item["status"] not in STATUS_LABELS or item["priority"] not in ("normal", "high"):
@@ -743,6 +917,12 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         if item["completed_at"] is not None:
             item["completed_at"] = _timestamp(item["completed_at"], "完了日時")
         result["tasks"].append(item)
+    indexed_tasks: dict[str, list[tuple[int, int, dict[str, Any]]]] = {}
+    for index, item in enumerate(result["tasks"]):
+        indexed_tasks.setdefault(item["project_id"], []).append((item["sort_order"], index, item))
+    for group in indexed_tasks.values():
+        for normalized_order, (_, _, item) in enumerate(sorted(group, key=lambda entry: (entry[0], entry[1]))):
+            item["sort_order"] = normalized_order
     tids = {r["id"] for r in result["tasks"]}
 
     for r in value["comments"]:
@@ -779,6 +959,13 @@ def _validate_import(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
         if item["task_id"] not in tids:
             raise AppError("JSONの履歴が存在しないタスクを参照しています。")
         result["events"].append(item)
+    ui_settings = value.get("ui_settings", {})
+    if not isinstance(ui_settings, dict) or ui_settings.keys() - {"collapsed_projects"}:
+        raise AppError("JSONの画面設定が正しくありません。")
+    collapsed_projects = StoreManager._collapsed_projects(ui_settings.get("collapsed_projects", []))
+    if any(project_id not in pids and project_id != UNASSIGNED_ID for project_id in collapsed_projects):
+        raise AppError("JSONの画面設定が存在しないリストを参照しています。")
+    result["ui_settings"] = {"collapsed_projects": collapsed_projects}
     return result
 
 
@@ -912,8 +1099,12 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 self._json(200, store.update_project(urllib.parse.unquote(m.group(1)), body))
             elif method == "POST" and path == "/api/tasks":
                 self._json(201, store.create_task(body))
+            elif method == "POST" and (m := re.fullmatch(r"/api/tasks/([^/]+)/move", path)):
+                self._json(200, store.move_task(urllib.parse.unquote(m.group(1)), body))
             elif method == "PATCH" and (m := re.fullmatch(r"/api/tasks/([^/]+)", path)):
                 self._json(200, store.update_task(urllib.parse.unquote(m.group(1)), body))
+            elif method == "POST" and path == "/api/ui-settings":
+                self._json(200, {"ui_settings": store.update_ui_settings(body)})
             elif method == "POST" and path == "/api/comments":
                 self._json(201, store.create_comment(body))
             elif method == "POST" and path == "/api/links":
@@ -962,6 +1153,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def _static(self, path: str) -> None:
         files = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/calendar.js": "calendar.js",
                  "/select.js": "select.js", "/links.js": "links.js",
+                 "/notebook.css": "notebook.css", "/reorder.js": "reorder.js",
                  "/styles.css": "styles.css", "/web/index.html": "index.html"}
         filename = files.get(path)
         if not filename:
