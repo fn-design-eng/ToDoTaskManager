@@ -2,7 +2,7 @@
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[公開版 v0.2.3 をダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.3/ToDoTaskManager-0.2.3-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)
+**[Windows版ZIPをダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.4/ToDoTaskManager-0.2.4-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
