@@ -1,14 +1,14 @@
-# ToDoTaskManager 0.2.3
+# ToDoTaskManager 0.2.4
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[Windows版ZIPをダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.3/ToDoTaskManager-0.2.3-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)
+**[公開版 v0.2.3 をダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.3/ToDoTaskManager-0.2.3-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
 [ダークモード](docs/screenshots/narrow-dark.png)
 
-[詳細ウィンドウ](docs/screenshots/detail-window-light.png) ／ [詳細ウィンドウ・ダーク](docs/screenshots/detail-window-dark.png)
+[詳細ウィンドウ](docs/screenshots/task-delete-light.png) ／ [詳細ウィンドウ・ダーク](docs/screenshots/task-delete-dark.png)
 
 ## 起動
 
@@ -28,6 +28,7 @@ Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.m
 4. 分類の見出しをクリックすると折りたたみ・展開します。閉じた分類の見出しへドロップすると末尾に移動します。並び順と開閉状態はデータファイルごとに記憶し、次回起動時に復元します。
 5. 各行の「詳細」「メモ」から別ウィンドウを開きます。メイン画面の大きさは変わりません。詳細は内容に合わせた高さで表示し、画面の高さを超える場合だけスクロールします。期限・状態・分類・優先度は「その他」にあります。詳細項目は「変更を保存」またはウィンドウを閉じるときに保存します。未送信コメントは、アプリ実行中なら同じタスクを開き直して再編集できます。
 6. チェックすると完了履歴へ移動します。「取り消す」または完了履歴の「戻す」で再開できます。
+7. 誤って追加したタスクは、詳細の下部にある「タスクを削除」で削除します。直後の通知に12秒間表示される「取り消す」で、保存済みのタスク・コメント・関連資料・記録を戻せます。削除したタスクは完了履歴にも残りません。リンク先のファイル自体は削除しません。
 
 「分類を追加」で案件名・庶務など自由に分類を作成できます。分類見出しの左端をドラッグすると、分類ごと並べ替えられます。分類の順序も記憶します。見出しの帯と薄い背景には分類の設定色を使います。「未分類」は常設で、名前変更・削除・保管はできません。折りたたみと並べ替えは可能です。分類の編集画面から保管すると一覧から隠れ、上部の「保管した分類」で戻せます。タスクと履歴は保持されます。
 
@@ -63,10 +64,10 @@ python -m unittest discover -s tests
 node --check web/app.js
 node --check web/reorder.js
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1
-python scripts/check_detail_window.py --exe dist/0.2.3/ToDoTaskManager/ToDoTaskManager.exe
+python scripts/check_delete_task.py --exe dist/0.2.4/ToDoTaskManager/ToDoTaskManager.exe
 ```
 
-`dist/0.2.3/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
+`dist/0.2.4/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
 
 ## 公開管理とライセンス
 

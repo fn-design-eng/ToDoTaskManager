@@ -457,6 +457,7 @@ body.notebook .detail-tabs { gap: 14px; }
 body.notebook .detail-tab { min-height: 32px; font-size: 11px; }
 body.notebook .detail-save-bar { position: static; bottom: auto; padding: 8px 0; background: transparent; }
 body.notebook .detail-footer { gap: 8px; padding: 7px 0 0; font-size: 11px; }
+body.notebook .detail-delete-bar { padding: 8px 0 0; }
 body.notebook details.task-options { margin: 8px 0; padding: 7px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 body.notebook details.task-options > summary { color: var(--muted); font-size: 11px; cursor: pointer; }
 

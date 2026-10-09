@@ -412,6 +412,10 @@ h1 { margin-bottom: 5px; font-size: 26px; font-weight: 680; letter-spacing: -.02
 #detail-tab-content > .field-hint { margin: 3px 0 14px; }
 .detail-save-bar { position: sticky; bottom: -20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 0; background: #fff; border-top: 1px solid var(--border); }
 .detail-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 21px; color: var(--muted); border-top: 1px solid var(--border); font-size: 10px; }
+.detail-delete-bar { padding: 0 21px 12px; }
+.task-delete { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0; color: var(--danger); background: transparent; border: 0; font-size: 11px; }
+.task-delete:hover { text-decoration: underline; }
+.task-delete .icon { width: 14px; height: 14px; }
 
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; font-size: 12px; font-weight: 590; text-decoration: none; transition: background .15s ease, border-color .15s ease, color .15s ease; }
 .button svg { width: 15px; height: 15px; }

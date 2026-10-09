@@ -8,7 +8,7 @@
 
 `scripts/build.ps1` は次を作成します。
 
-- `release/ToDoTaskManager-0.2.3-windows-x64.zip`: EXE、動的ライブラリ、使い方、第三者ライセンスを含むフォルダー。
+- `release/ToDoTaskManager-0.2.4-windows-x64.zip`: EXE、動的ライブラリ、使い方、第三者ライセンスを含むフォルダー。
 - 同名の `.zip.sha256`: ZIPのSHA-256。
 
 受け取った人はZIPを任意の場所に展開し、`ToDoTaskManager.exe` を実行します。インストーラは使用しません。EXEだけを取り出さず、`_internal` と文書を含むフォルダー全体を維持してください。
@@ -20,7 +20,7 @@
 3. `scripts/build.ps1` でビルドします。EXEを起動し、分類・タスクの追加、ドラッグ移動、折りたたみ状態の再起動後の復元、完了と再開を確認します。
 4. `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` がZIPに含まれることを確認します。Qt・PySide6の対応ソースを同じReleaseに添付し、公式SHA-256と一致することを確認します。[対応ソース](SOURCES.md) も更新します。
 5. 個人データ、保存先設定、バックアップがGit・ZIPに含まれていないことを確認します。ビルドはソースの `data/` や `settings.json` を同梱しません。
-6. ソースをコミットし、公開したい版に `v0.2.3` 等のタグを付けます。GitHubのReleaseを下書きで作成し、ZIP・SHA-256・対応ソースを添付してから公開します。ソースコードも同じタグで公開します。公開後は未認証でのダウンロードと添付ファイルのハッシュを確認します。
+6. ソースをコミットし、公開したい版に `v0.2.4` 等のタグを付けます。GitHubのReleaseを下書きで作成し、ZIP・SHA-256・対応ソースを添付してから公開します。ソースコードも同じタグで公開します。公開後は未認証でのダウンロードと添付ファイルのハッシュを確認します。
 
 `.github/workflows/build-portable.yml` はタグのpushまたは手動実行でWindows版をビルドし、Actionsの成果物としてZIPとハッシュを保存します。Releaseへの添付は公開する際に行います。
 
