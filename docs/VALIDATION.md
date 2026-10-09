@@ -2,6 +2,12 @@
 
 2026年10月9日、Windows 11 x64 / Python 3.12.10 / PySide6 6.11.0。
 
+[v0.2.4 Release](https://github.com/fn-design-eng/ToDoTaskManager/releases/tag/v0.2.4) を公開し、最新リリースに設定しました。タグの対応コミットは `925dfb6bd854557f0c5ea192f11f4af235270cf9` です。完成済みZIPは再作成していません。
+
+全7添付ファイルへ未認証でアクセスできることを確認しました。Windows版ZIPを未認証で最後までダウンロードし、166,733,171バイト、SHA-256 `518221be86011c6e7fdaf26b59678c8c5a7f27747cb113900ace7681931f9671` が公開前と一致。Qt・PySide6の対応ソースを含む全7添付のGitHub側SHA-256とサイズも期待値と一致しています。
+
+[GitHub Actions](https://github.com/fn-design-eng/ToDoTaskManager/actions/runs/37882003887) でタグのソースから単体テスト、JavaScript構文チェック、Windows EXE/ZIPのビルド、成果物保存が成功しました。
+
 - 削除・取り消しの保存処理4テストとHTTP経路1テストが成功。完了済みタスクを含む削除、コメント・資料リンク・記録・順序の復元、取り消しの二重使用拒否、保存先切替・JSON復元後の無効化、分類や順序の競合時の拒否を確認。
 - JavaScript構文チェックとPython構文チェックが成功。
 - `scripts/check_delete_task.py --exe dist/0.2.4/ToDoTaskManager/ToDoTaskManager.exe` 成功。一時DBと一時ファイルのみ使用し、利用者のデータ・保存先設定は変更していません。
