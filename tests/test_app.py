@@ -151,6 +151,104 @@ class StoreManagerTests(unittest.TestCase):
         self.assertEqual(next(task for task in reopened.get_state()["tasks"] if task["id"] == third["id"])["project_id"],
                          second_project["id"])
 
+    def test_delete_task_undo_restores_children_and_original_order(self):
+        project = self.store.create_project({"name": "削除確認"})
+        first = self.store.create_task({"project_id": project["id"], "title": "先頭"})
+        task = self.store.create_task({"project_id": project["id"], "title": "削除対象"})
+        last = self.store.create_task({"project_id": project["id"], "title": "末尾"})
+        comment = self.store.create_comment({"task_id": task["id"], "body": "引き継ぎ事項"})
+        linked_file = self.root / "保持する資料.txt"
+        linked_file.write_text("資料", encoding="utf-8")
+        link = self.store.create_link({
+            "task_id": task["id"], "label": "資料", "target": str(linked_file), "kind": "file",
+        })
+        task = self.store.update_task(task["id"], {"status": "done"})
+        original_events = sorted((event for event in self.store.get_state()["events"]
+                                  if event["task_id"] == task["id"]), key=lambda item: item["id"])
+
+        deleted = self.store.delete_task(task["id"])
+        self.assertEqual(set(deleted), {"task_id", "title", "undo_token"})
+        self.assertEqual((deleted["task_id"], deleted["title"]), (task["id"], task["title"]))
+        state = self.store.get_state()
+        self.assertNotIn(task["id"], {item["id"] for item in state["tasks"]})
+        self.assertFalse(any(item["task_id"] == task["id"] for item in state["comments"] + state["links"] + state["events"]))
+        self.assertTrue(linked_file.exists())
+
+        restored = self.store.restore_deleted_task({"undo_token": deleted["undo_token"]})
+        self.assertEqual(restored, task)
+        state = self.store.get_state()
+        self.assertEqual([item["id"] for item in sorted(
+            (item for item in state["tasks"] if item["project_id"] == project["id"]),
+            key=lambda item: item["sort_order"])], [first["id"], task["id"], last["id"]])
+        self.assertIn(comment["id"], {item["id"] for item in state["comments"]})
+        self.assertIn(link["id"], {item["id"] for item in state["links"]})
+        self.assertEqual(sorted((event for event in state["events"] if event["task_id"] == task["id"]),
+                                key=lambda item: item["id"]), original_events)
+        with self.assertRaises(app.AppError):
+            self.store.restore_deleted_task({"undo_token": deleted["undo_token"]})
+
+    def test_delete_task_undo_rejects_order_conflict_and_other_database(self):
+        project = self.store.create_project({"name": "競合確認"})
+        task = self.store.create_task({"project_id": project["id"], "title": "元タスク"})
+        self.store.create_comment({"task_id": task["id"], "body": "復元対象"})
+        deleted = self.store.delete_task(task["id"])
+
+        other_db = self.root / "other.sqlite3"
+        app.initialize_database(other_db)
+        other_store = app.StoreManager(other_db)
+        with self.assertRaises(app.AppError):
+            other_store.restore_deleted_task({"undo_token": deleted["undo_token"]})
+
+        self.store.create_task({"project_id": project["id"], "title": "後から追加"})
+        with self.assertRaises(app.AppError) as caught:
+            self.store.restore_deleted_task({"undo_token": deleted["undo_token"]})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertNotIn(task["id"], {item["id"] for item in self.store.get_state()["tasks"]})
+        self.assertFalse(any(item["task_id"] == task["id"] for item in self.store.get_state()["comments"]))
+
+    def test_delete_task_undo_is_invalidated_by_storage_switch_and_json_import(self):
+        task = self.store.create_task({"title": "保存先切替"})
+        token = self.store.delete_task(task["id"])["undo_token"]
+        switched_db = self.root / "switched.sqlite3"
+        app.initialize_database(switched_db)
+        with patch.object(app, "SETTINGS_PATH", self.root / "settings.json"):
+            self.store.switch_storage(str(switched_db), "open")
+        with self.assertRaises(app.AppError):
+            self.store.restore_deleted_task({"undo_token": token})
+
+        imported_task = self.store.create_task({"title": "JSON復元"})
+        imported_token = self.store.delete_task(imported_task["id"])["undo_token"]
+        exported = self.store.export_data()
+        self.store.import_data(exported)
+        with self.assertRaises(app.AppError):
+            self.store.restore_deleted_task({"undo_token": imported_token})
+
+    def test_delete_task_undo_rejects_changed_or_missing_classification(self):
+        project = self.store.create_project({"name": "分類状態確認"})
+        task = self.store.create_task({"project_id": project["id"], "title": "保管状態"})
+        deleted = self.store.delete_task(task["id"])
+        self.store.update_project(project["id"], {"archived": True})
+        with self.assertRaises(app.AppError) as caught:
+            self.store.restore_deleted_task({"undo_token": deleted["undo_token"]})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertNotIn(task["id"], {item["id"] for item in self.store.get_state()["tasks"]})
+        self.store.update_project(project["id"], {"archived": False})
+        self.assertEqual(self.store.restore_deleted_task({"undo_token": deleted["undo_token"]})["id"], task["id"])
+
+        vanished_project = self.store.create_project({"name": "消失分類"})
+        vanished_task = self.store.create_task({"project_id": vanished_project["id"], "title": "元分類なし"})
+        vanished_token = self.store.delete_task(vanished_task["id"])["undo_token"]
+        conn = sqlite3.connect(self.db)
+        try:
+            conn.execute("DELETE FROM projects WHERE id=?", (vanished_project["id"],))
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertRaises(app.AppError) as caught:
+            self.store.restore_deleted_task({"undo_token": vanished_token})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertNotIn(vanished_task["id"], {item["id"] for item in self.store.get_state()["tasks"]})
+
     def test_legacy_database_and_json_keep_task_order_compatibility(self):
         legacy_db = self.root / "legacy.sqlite3"
         app.initialize_database(legacy_db)
@@ -329,6 +427,23 @@ class StoreManagerTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(project_move_result["project_order"][0], app.UNASSIGNED_ID)
             self.assertEqual(project_move_result["project_order"][1], second_project["id"])
+
+            connection.request("DELETE", f"/api/tasks/{second['id']}", headers={
+                "Cookie": cookie, "Origin": f"http://127.0.0.1:{server.server_port}",
+            })
+            response = connection.getresponse()
+            deleted_body = response.read()
+            self.assertEqual(response.status, 200, deleted_body.decode("utf-8"))
+            deleted_task = json.loads(deleted_body)
+            self.assertEqual(deleted_task["task_id"], second["id"])
+            connection.request("POST", "/api/tasks/restore-deleted",
+                               body=json.dumps({"undo_token": deleted_task["undo_token"]}),
+                               headers={"Cookie": cookie, "Content-Type": "application/json",
+                                        "Origin": f"http://127.0.0.1:{server.server_port}"})
+            response = connection.getresponse()
+            restored_body = response.read()
+            self.assertEqual(response.status, 200, restored_body.decode("utf-8"))
+            self.assertEqual(json.loads(restored_body)["id"], second["id"])
 
             connection.request("GET", "/api/state", headers={"Host": "evil.test", "Cookie": cookie})
             response = connection.getresponse()

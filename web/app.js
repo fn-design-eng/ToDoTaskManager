@@ -79,7 +79,7 @@ function notify(message, actionLabel='', action=null) {
   clearTimeout(toastTimer);
   $('#toast-root').innerHTML=`<div class="toast"><span class="toast-text">${esc(message)}</span>${action?`<button class="toast-action">${esc(actionLabel)}</button>`:''}<button class="toast-close icon-button" aria-label="閉じる">${icon('close')}</button></div>`;
   $('.toast-close').onclick=()=>$('#toast-root').replaceChildren();
-  if(action) $('.toast-action').onclick=async()=>{try{await action();$('#toast-root').replaceChildren();}catch(e){notify(e.message);}};
+  if(action) $('.toast-action').onclick=async event=>{const button=event.currentTarget;button.disabled=true;clearTimeout(toastTimer);try{await action();if(button.isConnected)$('#toast-root').replaceChildren();}catch(e){notify(e.message);}};
   toastTimer=setTimeout(()=>$('#toast-root').replaceChildren(),action?12000:6500);
 }
 async function mutate(path,method,body,message){const result=await api(path,method,body);await refresh();if(message)notify(message);return result;}
@@ -216,7 +216,7 @@ function renderDetail(){
   panel.dataset.detailTaskId=t.id;
   const optionsOpen=panel.querySelector('.task-options')?.open||false;
   const p=projectFor(t);const done=t.status==='done';
-  panel.innerHTML=`<div class="detail-header"><span class="detail-project"><span class="project-dot" style="--project-color:${esc(p?.color)}"></span>${esc(p?.name)}</span><div><button class="button small ${done?'secondary':'primary'}" data-action="${done?'restore':'complete'}" data-id="${esc(t.id)}">${icon(done?'refresh':'check')}${done?'再開する':'完了にする'}</button><button class="icon-button" data-action="close-detail" aria-label="詳細を閉じる">${icon('close')}</button></div></div><div class="detail-scroll"><form id="detail-form">${done||detailWindowMode?`<textarea class="detail-title" name="title" aria-label="タスク名" rows="2" maxlength="300" required>${esc(t.title)}</textarea>`:''}<details class="task-options"><summary>その他</summary><div class="detail-properties"><div class="property-row"><label class="property-label" for="detail-status">${icon('clock')}状態</label><select id="detail-status" class="property-input" name="status">${Object.entries(STATUS).filter(([s])=>s!=='done'||done).map(([s,label])=>`<option value="${s}" ${t.status===s?'selected':''}>${label}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-project">${icon('layers')}分類</label><select id="detail-project" class="property-input" name="project_id">${allProjects().filter(p=>!p.archived||p.id===t.project_id).map(p=>`<option value="${esc(p.id)}" ${p.id===t.project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-date">${icon('calendar')}期限</label>${dateField('detail-date',t.due_date,'property-input')}</div><div class="property-row"><label class="property-label" for="detail-priority">${icon('flag')}優先度</label><select id="detail-priority" class="property-input" name="priority"><option value="normal" ${t.priority==='normal'?'selected':''}>通常</option><option value="high" ${t.priority==='high'?'selected':''}>優先</option></select></div></div></details><label class="detail-description"><span>メモ</span><textarea name="description" rows="3" placeholder="メモ" maxlength="20000">${esc(t.description)}</textarea></label><div class="detail-save-bar" hidden><span class="muted">未保存</span><button type="submit" class="button primary small">変更を保存</button></div></form><div class="detail-tabs">${[['comments','コメント',commentsFor(t.id).length],['links','関連資料',linksFor(t.id).length],['activity','記録','']].map(([tab,label,n])=>`<button class="detail-tab ${ui.detailTab===tab?'active':''}" data-action="detail-tab" data-value="${tab}">${label}${n!==''?`<span>${n}</span>`:''}</button>`).join('')}</div><div id="detail-tab-content">${renderDetailTab(t)}</div></div><div class="detail-footer">${done?`完了 ${timestamp(t.completed_at)}`:`追加 ${timestamp(t.created_at)}`}<span>変更 ${timestamp(t.updated_at)}</span></div>`;
+  panel.innerHTML=`<div class="detail-header"><span class="detail-project"><span class="project-dot" style="--project-color:${esc(p?.color)}"></span>${esc(p?.name)}</span><div><button class="button small ${done?'secondary':'primary'}" data-action="${done?'restore':'complete'}" data-id="${esc(t.id)}">${icon(done?'refresh':'check')}${done?'再開する':'完了にする'}</button><button class="icon-button" data-action="close-detail" aria-label="詳細を閉じる">${icon('close')}</button></div></div><div class="detail-scroll"><form id="detail-form">${done||detailWindowMode?`<textarea class="detail-title" name="title" aria-label="タスク名" rows="2" maxlength="300" required>${esc(t.title)}</textarea>`:''}<details class="task-options"><summary>その他</summary><div class="detail-properties"><div class="property-row"><label class="property-label" for="detail-status">${icon('clock')}状態</label><select id="detail-status" class="property-input" name="status">${Object.entries(STATUS).filter(([s])=>s!=='done'||done).map(([s,label])=>`<option value="${s}" ${t.status===s?'selected':''}>${label}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-project">${icon('layers')}分類</label><select id="detail-project" class="property-input" name="project_id">${allProjects().filter(p=>!p.archived||p.id===t.project_id).map(p=>`<option value="${esc(p.id)}" ${p.id===t.project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-date">${icon('calendar')}期限</label>${dateField('detail-date',t.due_date,'property-input')}</div><div class="property-row"><label class="property-label" for="detail-priority">${icon('flag')}優先度</label><select id="detail-priority" class="property-input" name="priority"><option value="normal" ${t.priority==='normal'?'selected':''}>通常</option><option value="high" ${t.priority==='high'?'selected':''}>優先</option></select></div></div></details><label class="detail-description"><span>メモ</span><textarea name="description" rows="3" placeholder="メモ" maxlength="20000">${esc(t.description)}</textarea></label><div class="detail-save-bar" hidden><span class="muted">未保存</span><button type="submit" class="button primary small">変更を保存</button></div></form><div class="detail-tabs">${[['comments','コメント',commentsFor(t.id).length],['links','関連資料',linksFor(t.id).length],['activity','記録','']].map(([tab,label,n])=>`<button class="detail-tab ${ui.detailTab===tab?'active':''}" data-action="detail-tab" data-value="${tab}">${label}${n!==''?`<span>${n}</span>`:''}</button>`).join('')}</div><div id="detail-tab-content">${renderDetailTab(t)}</div></div><div class="detail-footer">${done?`完了 ${timestamp(t.completed_at)}`:`追加 ${timestamp(t.created_at)}`}<span>変更 ${timestamp(t.updated_at)}</span></div><div class="detail-delete-bar"><button class="task-delete" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash')}タスクを削除</button></div>`;
   const form=$('#detail-form');
   $('.task-options').open=optionsOpen;
   const draft=detailDrafts.get(t.id);
@@ -256,6 +256,32 @@ async function requestDetailClose(){
     captureDetailDraft();
     native.finishDetailClose(commentDrafts.get(ui.selected)||'');
   }catch(error){detailClosing=false;notify(error.message);}
+}
+function showTaskDeleted(result){
+  notify('タスクを削除しました','取り消す',async()=>{
+    await api('tasks/restore-deleted','POST',{undo_token:result.undo_token});
+    await refresh();
+  });
+}
+async function deleteTask(id){
+  if(busy||detailClosing)return;
+  busy=true;
+  const panel=$('#detail-panel');
+  captureDetailDraft();
+  const comment=commentDrafts.get(id)||'';
+  panel.inert=true;
+  try{
+    if(inlineSaves.has(id))await inlineSaves.get(id);
+    const result=await api(`tasks/${encodeURIComponent(id)}`,'DELETE');
+    detailDrafts.delete(id);inlineDrafts.delete(id);
+    if(detailWindowMode&&native?.finishTaskDelete){
+      detailClosing=true;
+      native.finishTaskDelete(JSON.stringify(result),comment);
+    }else{
+      ui.selected=null;panel.replaceChildren();delete panel.dataset.detailTaskId;
+      await refresh();showTaskDeleted(result);
+    }
+  }finally{busy=false;panel.inert=false;}
 }
 function expandDetailTextareas(){
   if(!detailWindowMode)return;
@@ -312,7 +338,7 @@ async function selectStorage(action){
   if(!path)return;
   await api('storage','POST',{path,action});clearDetailDrafts();ui.project=null;ui.selected=null;ui.view='all';ui.filter='all';ui.search='';$('#search').value='';closeModal();await refresh();notify('保存先を設定しました。次回もこのファイルを開きます。');
 }
-function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>タスク行の左端をドラッグして並べ替え・分類間移動。分類見出しの左端をドラッグすると分類の順序を変更します。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細項目の変更は「変更を保存」で保存します。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
+function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>タスク行の左端をドラッグして並べ替え・分類間移動。分類見出しの左端をドラッグすると分類の順序を変更します。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細項目の変更は「変更を保存」で保存します。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p><strong>削除</strong><br>詳細の下部にある「タスクを削除」を使います。直後の通知から12秒以内なら取り消せます。リンク先のファイルは残ります。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
 async function complete(id){await saveTaskDraft(id);const previous=data.tasks.find(t=>t.id===id)?.status||'todo';await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'done'});if(detailWindowMode){await requestDetailClose();return;}if(ui.selected===id)ui.selected=null;await refresh();notify('完了しました','取り消す',()=>mutate(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:previous}));}
 async function restore(id){await saveTaskDraft(id);const t=data.tasks.find(t=>t.id===id);const p=projectFor(t);if(p?.archived)await api(`projects/${encodeURIComponent(p.id)}`,'PATCH',{archived:false});await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'todo'});if(detailWindowMode){await requestDetailClose();return;}ui.selected=null;await refresh();notify('タスクを再開しました');}
 document.addEventListener('click',async event=>{
@@ -332,6 +358,7 @@ document.addEventListener('click',async event=>{
       case 'edit-project':projectDialog(d.id);break;
       case 'complete':button.disabled=true;await complete(d.id);break;
       case 'restore':button.disabled=true;await restore(d.id);break;
+      case 'delete-task':await deleteTask(d.id);break;
       case 'close-detail':if(detailWindowMode)await requestDetailClose();else{ui.selected=null;render();}break;
       case 'detail-tab':ui.detailTab=d.value;renderDetail();break;
       case 'close-modal':closeModal();break;
@@ -393,7 +420,7 @@ async function initNative(){
     native?.filesDropped?.connect(raw=>acceptLocalLinks(JSON.parse(raw)).catch(error=>notify(error.message)));
     native?.localDragChanged?.connect(showLocalDrag);
     native?.closeRequested?.connect(requestDetailClose);
-    if(!detailWindowMode)native?.detailClosed?.connect(()=>refresh().catch(error=>notify(error.message)));
+    if(!detailWindowMode)native?.detailClosed?.connect(async deleted=>{try{await refresh();if(deleted)showTaskDeleted(JSON.parse(deleted));}catch(error){notify(error.message);}});
     native?.themeChanged?.connect(theme=>{nativeTheme=theme;applyTheme(theme);});
     if(native?.getTheme)native.getTheme(theme=>{nativeTheme=theme;applyTheme(theme);resolve();});else resolve();
   }));

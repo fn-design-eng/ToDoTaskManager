@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 import urllib.request
@@ -27,6 +28,8 @@ SCHEMA_VERSION = 1
 UNASSIGNED_ID = "__unassigned__"
 COOKIE_NAME = "ttm_session"
 MAX_BODY_BYTES = 20 * 1024 * 1024
+DELETED_TASK_UNDO_TTL_SECONDS = 5 * 60
+MAX_DELETED_TASK_UNDO_SNAPSHOTS = 32
 STATUS_LABELS = {"todo": "未着手", "doing": "進行中", "waiting": "確認待ち", "done": "完了"}
 EXECUTABLE_SUFFIXES = {
     ".exe", ".com", ".bat", ".cmd", ".msi", ".msp", ".scr", ".pif", ".hta",
@@ -330,6 +333,7 @@ class StoreManager:
     def __init__(self, path: Path, *, demo: bool = False, recovery_message: str | None = None,
                  theme: str | None = None):
         self.lock = threading.RLock()
+        self._deleted_task_snapshots: dict[str, dict[str, Any]] = {}
         self.path = path.expanduser().resolve()
         self.demo = demo
         self.recovery = recovery_message is not None
@@ -714,6 +718,130 @@ class StoreManager:
                              (new_id(), task_id, event_text, timestamp))
             return self._task(conn, task_id)
 
+    def _prune_deleted_task_snapshots_locked(self, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        current_path = str(self.path)
+        for token, snapshot in list(self._deleted_task_snapshots.items()):
+            if snapshot["expires_at"] <= now or snapshot["path"] != current_path:
+                self._deleted_task_snapshots.pop(token, None)
+
+    def _remember_deleted_task_locked(self, snapshot: dict[str, Any]) -> str:
+        self._prune_deleted_task_snapshots_locked()
+        token = secrets.token_urlsafe(32)
+        snapshot["path"] = str(self.path)
+        snapshot["expires_at"] = time.monotonic() + DELETED_TASK_UNDO_TTL_SECONDS
+        self._deleted_task_snapshots[token] = snapshot
+        while len(self._deleted_task_snapshots) > MAX_DELETED_TASK_UNDO_SNAPSHOTS:
+            self._deleted_task_snapshots.pop(next(iter(self._deleted_task_snapshots)))
+        return token
+
+    def delete_task(self, task_id: str) -> dict[str, str]:
+        task_id = _id(task_id, "タスクID")
+        with self.lock:
+            with self.session(write=True) as conn:
+                task_row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+                if task_row is None:
+                    raise AppError("タスクが見つかりません。", 404)
+                task = _dict(task_row)
+                order_row = conn.execute("SELECT sort_order FROM task_order WHERE task_id=?", (task_id,)).fetchone()
+                if order_row is None:
+                    raise AppError("タスクの並び順を確認できません。", 409)
+                task["sort_order"] = int(order_row["sort_order"])
+                project_row = conn.execute("SELECT archived FROM projects WHERE id=?", (task["project_id"],)).fetchone()
+                if project_row is None:
+                    raise AppError("タスクの分類が見つかりません。", 409)
+                project_order = [
+                    {"id": row["id"], "sort_order": int(row["sort_order"])}
+                    for row in conn.execute("""SELECT t.id, COALESCE(o.sort_order,0) AS sort_order
+                        FROM tasks t LEFT JOIN task_order o ON o.task_id=t.id
+                        WHERE t.project_id=?
+                        ORDER BY COALESCE(o.sort_order,0), t.created_at DESC, t.id""",
+                                            (task["project_id"],))
+                ]
+                snapshot = {
+                    "task": task,
+                    "project_archived": bool(project_row["archived"]),
+                    "project_order": project_order,
+                    "comments": [_dict(row) for row in conn.execute(
+                        "SELECT * FROM comments WHERE task_id=? ORDER BY created_at,id", (task_id,))],
+                    "links": [_dict(row) for row in conn.execute(
+                        "SELECT * FROM links WHERE task_id=? ORDER BY created_at,id", (task_id,))],
+                    "events": [_dict(row) for row in conn.execute(
+                        "SELECT * FROM events WHERE task_id=? ORDER BY created_at,id", (task_id,))],
+                }
+                conn.execute("DELETE FROM comments WHERE task_id=?", (task_id,))
+                conn.execute("DELETE FROM links WHERE task_id=?", (task_id,))
+                conn.execute("DELETE FROM events WHERE task_id=?", (task_id,))
+                conn.execute("DELETE FROM task_order WHERE task_id=?", (task_id,))
+                conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+            undo_token = self._remember_deleted_task_locked(snapshot)
+        return {"task_id": task_id, "title": task["title"], "undo_token": undo_token}
+
+    def restore_deleted_task(self, body: dict[str, Any]) -> dict[str, Any]:
+        if body.keys() - {"undo_token"} or "undo_token" not in body:
+            raise AppError("削除取り消しの内容が正しくありません。")
+        token = _text(body["undo_token"], "取り消しトークン", limit=200, required=True)
+        with self.lock:
+            self._prune_deleted_task_snapshots_locked()
+            snapshot = self._deleted_task_snapshots.get(token)
+            if snapshot is None:
+                raise AppError("削除取り消しの期限が過ぎたか、すでに使用されています。", 409)
+            if snapshot["path"] != str(self.path):
+                self._deleted_task_snapshots.pop(token, None)
+                raise AppError("保存先が変わったため、削除を取り消せません。", 409)
+
+            task = snapshot["task"]
+            try:
+                with self.session(write=True) as conn:
+                    if conn.execute("SELECT 1 FROM tasks WHERE id=?", (task["id"],)).fetchone():
+                        raise AppError("同じIDのタスクが存在するため、削除を取り消せません。", 409)
+                    project = conn.execute("SELECT archived FROM projects WHERE id=?", (task["project_id"],)).fetchone()
+                    if project is None:
+                        raise AppError("元の分類が見つからないため、削除を取り消せません。", 409)
+                    if bool(project["archived"]) != snapshot["project_archived"]:
+                        raise AppError("分類の保管状態が変わったため、削除を取り消せません。", 409)
+
+                    current_order = [
+                        {"id": row["id"], "sort_order": int(row["sort_order"])}
+                        for row in conn.execute("""SELECT t.id, COALESCE(o.sort_order,0) AS sort_order
+                            FROM tasks t LEFT JOIN task_order o ON o.task_id=t.id
+                            WHERE t.project_id=?
+                            ORDER BY COALESCE(o.sort_order,0), t.created_at DESC, t.id""",
+                                                (task["project_id"],))
+                    ]
+                    expected_order = [row for row in snapshot["project_order"] if row["id"] != task["id"]]
+                    if current_order != expected_order:
+                        raise AppError("同じ分類のタスク順が変わったため、削除を取り消せません。", 409)
+
+                    for table, rows in (("comments", snapshot["comments"]),
+                                        ("links", snapshot["links"]),
+                                        ("events", snapshot["events"])):
+                        for row in rows:
+                            if conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (row["id"],)).fetchone():
+                                raise AppError("関連データのIDが重複するため、削除を取り消せません。", 409)
+
+                    columns = ("id", "project_id", "title", "description", "status", "priority",
+                               "due_date", "created_at", "updated_at", "completed_at")
+                    conn.execute("INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                                 tuple(task[column] for column in columns))
+                    conn.execute("INSERT INTO task_order(task_id,sort_order) VALUES(?,?)",
+                                 (task["id"], task["sort_order"]))
+                    conn.executemany("INSERT INTO comments(id,task_id,body,created_at) VALUES(?,?,?,?)",
+                                     ((row["id"], row["task_id"], row["body"], row["created_at"])
+                                      for row in snapshot["comments"]))
+                    conn.executemany("INSERT INTO links(id,project_id,task_id,label,target,kind,created_at) VALUES(?,?,?,?,?,?,?)",
+                                     ((row["id"], row["project_id"], row["task_id"], row["label"],
+                                       row["target"], row["kind"], row["created_at"])
+                                      for row in snapshot["links"]))
+                    conn.executemany("INSERT INTO events(id,task_id,kind,body,created_at) VALUES(?,?,?,?,?)",
+                                     ((row["id"], row["task_id"], row["kind"], row["body"], row["created_at"])
+                                      for row in snapshot["events"]))
+                    restored = self._task(conn, task["id"])
+            except sqlite3.IntegrityError as exc:
+                raise AppError("関連データが変更されたため、削除を取り消せません。", 409) from exc
+            self._deleted_task_snapshots.pop(token, None)
+            return restored
+
     def create_comment(self, body: dict[str, Any]) -> dict[str, Any]:
         task_id = _id(body.get("task_id"), "タスクID")
         text = _text(body.get("body"), "コメント", limit=10000, required=True)
@@ -842,6 +970,7 @@ class StoreManager:
                 raise
             finally:
                 conn.close()
+            self._deleted_task_snapshots.clear()
         return self.get_state()
 
     def switch_storage(self, raw_path: Any, action: Any) -> dict[str, Any]:
@@ -885,6 +1014,7 @@ class StoreManager:
             except OSError as exc:
                 raise AppError("保存先設定を書き込めません。アプリのフォルダーへのアクセス権を確認してください。", 500) from exc
             self.path, self.recovery, self.startup_error = path, False, None
+            self._deleted_task_snapshots.clear()
         return self.get_state()
 
     def seed_demo(self) -> None:
@@ -1182,6 +1312,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 self._json(200, store.update_project(urllib.parse.unquote(m.group(1)), body))
             elif method == "POST" and path == "/api/tasks":
                 self._json(201, store.create_task(body))
+            elif method == "DELETE" and (m := re.fullmatch(r"/api/tasks/([^/]+)", path)):
+                self._json(200, store.delete_task(urllib.parse.unquote(m.group(1))))
+            elif method == "POST" and path == "/api/tasks/restore-deleted":
+                self._json(200, store.restore_deleted_task(body))
             elif method == "POST" and (m := re.fullmatch(r"/api/tasks/([^/]+)/move", path)):
                 self._json(200, store.move_task(urllib.parse.unquote(m.group(1)), body))
             elif method == "PATCH" and (m := re.fullmatch(r"/api/tasks/([^/]+)", path)):
@@ -1310,7 +1444,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
         themeChanged = Signal(str)
         filesDropped = Signal(str)
         localDragChanged = Signal(bool)
-        detailClosed = Signal()
+        detailClosed = Signal(str)
 
         def __init__(self, parent: QMainWindow):
             super().__init__(parent)
@@ -1390,6 +1524,11 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
             self.window.can_close = True
             self.window.close()
 
+        @Slot(str, str)
+        def finishTaskDelete(self, deleted_task: str, comment: str) -> None:
+            self.window.deleted_task = deleted_task
+            self.finishDetailClose(comment)
+
         @Slot(int, result=int)
         def fitDetailHeight(self, content_height: int) -> int:
             target = self.window
@@ -1413,6 +1552,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
             self.task_id = task_id
             self.store_path = str(server.store.path)
             self.can_close = False
+            self.deleted_task = ""
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             self.setWindowModality(Qt.WindowModality.WindowModal)
             self.setWindowTitle("タスクの詳細")
@@ -1444,7 +1584,7 @@ def run_app(server: AppHTTPServer, url: str, *, no_window: bool, browser: bool) 
                 return
             app.removeEventFilter(self.drop_filter)
             detail_window = None
-            bridge.detailClosed.emit()
+            bridge.detailClosed.emit(self.deleted_task)
             event.accept()
 
         def request_close(self, ready: bool) -> None:
