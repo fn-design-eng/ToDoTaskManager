@@ -1,0 +1,30 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "resource.h"
+#include "version.hpp"
+
+IDI_APP ICON "../assets/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION TTM_VERSION_NUMBERS
+PRODUCTVERSION TTM_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS VS_FF_PRERELEASE
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041104B0"
+        BEGIN
+            VALUE "FileDescription", "ToDoTaskManager C++ 開発版\0"
+            VALUE "FileVersion", TTM_VERSION_TEXT "\0"
+            VALUE "ProductName", "ToDoTaskManager\0"
+            VALUE "ProductVersion", TTM_VERSION_TEXT "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x411, 1200
+    END
+END
