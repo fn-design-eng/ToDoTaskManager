@@ -1370,7 +1370,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def _static(self, path: str) -> None:
         files = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/calendar.js": "calendar.js",
                  "/select.js": "select.js", "/links.js": "links.js",
-                 "/notebook.css": "notebook.css", "/reorder.js": "reorder.js",
+                 "/notebook.css": "notebook.css", "/desktop.js": "desktop.js", "/reorder.js": "reorder.js",
                  "/styles.css": "styles.css", "/web/index.html": "index.html"}
         filename = files.get(path)
         if not filename:

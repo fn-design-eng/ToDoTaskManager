@@ -242,7 +242,8 @@ function renderDetailTab(t){
 async function openDetail(id){
   if(native?.openTaskDetail&&!detailWindowMode){
     await saveInlineTitle(id);
-    native.openTaskDetail(id);
+    if(native===window.ttmDesktop)native.openTaskDetail(id,data.storage?.path||'');
+    else native.openTaskDetail(id);
   }else{
     ui.selected=ui.selected===id?null:id;ui.detailTab='comments';renderContent();
   }
@@ -291,8 +292,11 @@ function expandDetailTextareas(){
 }
 function fitDetailWindow(){
   if(!detailWindowMode)return;
-  cancelAnimationFrame(detailFitFrame);
-  detailFitFrame=requestAnimationFrame(()=>{
+  const desktop=native===window.ttmDesktop&&native;
+  if(desktop)clearTimeout(detailFitFrame);
+  else cancelAnimationFrame(detailFitFrame);
+  const schedule=desktop?setTimeout:requestAnimationFrame;
+  detailFitFrame=schedule(()=>{
     const panel=$('#detail-panel');if(panel.hidden)return;
     const style=getComputedStyle($('#main'));
     const height=Math.ceil(panel.getBoundingClientRect().height+parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)+2);
@@ -333,7 +337,10 @@ function storageDialog(){
   $('#import-file').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{const content=JSON.parse(await file.text());if(!confirm('現在のデータをJSONの内容で置き換えます。置き換え前のバックアップも作成します。続けますか？'))return;await api('import','POST',content);clearDetailDrafts();ui.selected=null;closeModal();await refresh();notify('JSONから復元しました');}catch(e){notify(`復元できませんでした。${e.message}`);}};
 }
 async function selectStorage(action){
-  let path='';if(native)path=await new Promise(resolve=>native.chooseDatabase(action,resolve));
+  let path='';if(native)path=await new Promise(resolve=>{
+    if(native===window.ttmDesktop)native.chooseDatabase(action,resolve,data.storage?.path||'');
+    else native.chooseDatabase(action,resolve);
+  });
   else path=prompt(action==='open'?'開くデータファイルの絶対パスを入力してください':'新しく作成するデータファイルの絶対パスを入力してください','')||'';
   if(!path)return;
   await api('storage','POST',{path,action});clearDetailDrafts();ui.project=null;ui.selected=null;ui.view='all';ui.filter='all';ui.search='';$('#search').value='';closeModal();await refresh();notify('保存先を設定しました。次回もこのファイルを開きます。');
@@ -412,28 +419,55 @@ document.addEventListener('paste',event=>{
   const text=event.clipboardData?.getData('text/plain')||'';if(!text.includes('\n'))return;
   event.preventDefault();addQuickTasks(form,text.split(/\r?\n/));
 });
+function bindNativeEvents(){
+  native?.filesDropped?.connect(raw=>acceptLocalLinks(JSON.parse(raw)).catch(error=>notify(error.message)));
+  native?.localDragChanged?.connect(showLocalDrag);
+  native?.closeRequested?.connect(requestDetailClose);
+  if(!detailWindowMode)native?.detailClosed?.connect(async deleted=>{try{await refresh();if(deleted)showTaskDeleted(JSON.parse(deleted));}catch(error){notify(error.message);}});
+  native?.themeChanged?.connect(theme=>{nativeTheme=theme;applyTheme(theme);});
+}
 async function initNative(){
+  if(window.ttmDesktop){
+    native=window.ttmDesktop;
+    bindNativeEvents();
+    const version=await new Promise(resolve=>native.initialize(resolve));
+    const label=$('.version-label');
+    label.textContent=version;
+    return;
+  }
   if(!window.qt?.webChannelTransport)return;
   await new Promise(resolve=>{const script=document.createElement('script');script.src='qrc:///qtwebchannel/qwebchannel.js';script.onload=resolve;script.onerror=resolve;document.head.append(script);});
   if(window.QWebChannel)await new Promise(resolve=>new QWebChannel(qt.webChannelTransport,channel=>{
     native=channel.objects.native||channel.objects.nativeBridge;
-    native?.filesDropped?.connect(raw=>acceptLocalLinks(JSON.parse(raw)).catch(error=>notify(error.message)));
-    native?.localDragChanged?.connect(showLocalDrag);
-    native?.closeRequested?.connect(requestDetailClose);
-    if(!detailWindowMode)native?.detailClosed?.connect(async deleted=>{try{await refresh();if(deleted)showTaskDeleted(JSON.parse(deleted));}catch(error){notify(error.message);}});
-    native?.themeChanged?.connect(theme=>{nativeTheme=theme;applyTheme(theme);});
+    bindNativeEvents();
     if(native?.getTheme)native.getTheme(theme=>{nativeTheme=theme;applyTheme(theme);resolve();});else resolve();
   }));
 }
 themeQuery.addEventListener('change',event=>{if(!nativeTheme)applyTheme(event.matches?'dark':'light');});
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 $('#brand-icon').innerHTML=icon('check');
-(async()=>{try{await initNative();if(detailWindowMode&&native?.getCommentDraft){const draft=await new Promise(resolve=>native.getCommentDraft(resolve));if(draft)commentDrafts.set(ui.selected,draft);}await refresh();if(!detailWindowMode)fitInitialWindow();}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" onclick="location.reload()">再読み込み</button></div>`;notify(e.message);}})();
+(async()=>{try{await initNative();if(detailWindowMode&&native?.getCommentDraft){const draft=await new Promise(resolve=>native.getCommentDraft(resolve));if(draft)commentDrafts.set(ui.selected,draft);}await refresh();if(!detailWindowMode){await fitInitialWidth();fitInitialWindow();}}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" onclick="location.reload()">再読み込み</button></div>`;notify(e.message);native?.loadFailed?.();}})();
+
+async function fitInitialWidth(){
+  if(!native?.fitInitialWidth)return;
+  const groupIds=new Set(data.projects.filter(p=>!p.archived).map(p=>p.id));
+  groupIds.add('__unassigned__');
+  const collapsed=new Set(data.ui_settings?.collapsed_projects);
+  const ctx=document.createElement('canvas').getContext('2d');
+  ctx.font='13px "Yu Gothic UI"';
+  let widest=0;
+  for(const project of data.projects)if(groupIds.has(project.id))widest=Math.max(widest,ctx.measureText(project.name).width);
+  for(const task of data.tasks)if(task.status!=='done'&&groupIds.has(task.project_id)&&!collapsed.has(task.project_id)){
+    widest=Math.max(widest,ctx.measureText(task.title).width);
+  }
+  await new Promise(resolve=>native.fitInitialWidth(Math.ceil(widest+140),resolve));
+}
 
 // 起動時だけ内容に合わせる。編集中や手動リサイズ後にはサイズを変えない。
 function fitInitialWindow(){
   if(!native?.fitInitialHeight){initialWindowFitted=true;return;}
-  requestAnimationFrame(()=>{
+  const schedule=native===window.ttmDesktop?setTimeout:requestAnimationFrame;
+  schedule(()=>{
     const main=$('#main');const last=$('.new-group');
     const styles=getComputedStyle(main);
     const contentBottom=last.hidden?$('#task-content').getBoundingClientRect().bottom:last.getBoundingClientRect().bottom+parseFloat(getComputedStyle(last).marginBottom);

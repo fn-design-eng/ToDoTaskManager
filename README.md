@@ -1,5 +1,7 @@
 # ToDoTaskManager 0.2.4
 
+C++ 移行の開発版 1.0.0-dev.1 は [起動・ビルドと互換性の目標](docs/CPP_DEV.md) を参照してください。
+
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
 **[Windows版ZIPをダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.4/ToDoTaskManager-0.2.4-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)

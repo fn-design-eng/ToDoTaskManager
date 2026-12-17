@@ -74,6 +74,8 @@ document.addEventListener('dragover',event=>{
 document.addEventListener('dragleave',event=>{if(!event.relatedTarget)showLocalDrag(false);});
 document.addEventListener('drop',async event=>{
   event.preventDefault();showLocalDrag(false);
+  const files=event.dataTransfer?.files;
+  if(files?.length&&native?.dropFiles?.(files))return;
   const raw=event.dataTransfer?.getData('text/uri-list')||event.dataTransfer?.getData('text/plain')||'';
   const items=raw.split(/\r?\n/).filter(line=>line.trim()&&!line.startsWith('#')).map(target=>({target}));
   if(items.length)await acceptLocalLinks(items);
