@@ -446,7 +446,7 @@ async function initNative(){
 themeQuery.addEventListener('change',event=>{if(!nativeTheme)applyTheme(event.matches?'dark':'light');});
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 $('#brand-icon').innerHTML=icon('check');
-(async()=>{try{await initNative();if(detailWindowMode&&native?.getCommentDraft){const draft=await new Promise(resolve=>native.getCommentDraft(resolve));if(draft)commentDrafts.set(ui.selected,draft);}await refresh();if(!detailWindowMode){await fitInitialWidth();fitInitialWindow();}}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" onclick="location.reload()">再読み込み</button></div>`;notify(e.message);native?.loadFailed?.();}})();
+(async()=>{try{await initNative();if(detailWindowMode&&native?.getCommentDraft){const draft=await new Promise(resolve=>native.getCommentDraft(resolve));if(draft)commentDrafts.set(ui.selected,draft);}await refresh();if(!detailWindowMode){await fitInitialWidth();fitInitialWindow();}}catch(e){$('#task-content').innerHTML=`<div class="empty-state"><h2>データを読み込めませんでした</h2><p>${esc(e.message)}</p><button class="button secondary" id="retry-load">再読み込み</button></div>`;notify(e.message);native?.loadFailed?.();}})();
 
 async function fitInitialWidth(){
   if(!native?.fitInitialWidth)return;

@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
 
@@ -8,13 +9,15 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <fstream>
+#include <list>
 #include <memory>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
+#include "api_worker.hpp"
 #include "resource.h"
 #include "version.hpp"
 
@@ -27,12 +30,9 @@ constexpr wchar_t windowClass[] = L"ToDoTaskManagerDesktop";
 constexpr UINT runDeferred = WM_APP + 1;
 constexpr UINT_PTR startupTimer = 1;
 
-struct CloseHandleOnExit {
-    void operator()(void* handle) const {
-        if (handle && handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
-    }
-};
-using Handle = std::unique_ptr<void, CloseHandleOnExit>;
+constexpr UINT_PTR requestTimer = 2;
+constexpr std::wstring_view localOrigin = L"https://app.todo-task-manager.invalid";
+constexpr std::wstring_view localRoot = L"https://app.todo-task-manager.invalid/";
 
 struct FreeComString {
     void operator()(wchar_t* value) const { CoTaskMemFree(value); }
@@ -99,6 +99,12 @@ std::wstring choosePath(HWND owner, bool save, bool folder, bool database,
     return takeString(name);
 }
 
+struct PendingRequest {
+    ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
+    ComPtr<ICoreWebView2Deferral> deferral;
+    std::future<ttm::ApiReply> result;
+};
+
 struct App;
 struct Window : std::enable_shared_from_this<Window> {
     App& app;
@@ -109,6 +115,7 @@ struct Window : std::enable_shared_from_this<Window> {
     ComPtr<ICoreWebView2> view;
     std::unordered_map<UINT_PTR, std::function<void()>> deferred;
     UINT_PTR nextAction = 0;
+    std::list<PendingRequest> requests;
     bool navigated = false;
     bool ready = false;
     bool fitted = false;
@@ -128,6 +135,11 @@ struct Window : std::enable_shared_from_this<Window> {
     void resizeBrowser();
     void fit(int width, int height);
     void message(ICoreWebView2WebMessageReceivedEventArgs* args);
+    void resource(ICoreWebView2WebResourceRequestedEventArgs* args);
+    void sendResponse(ICoreWebView2WebResourceRequestedEventArgs* args, int status,
+                      const std::string& bytes, std::wstring_view type);
+    void sendJson(ICoreWebView2WebResourceRequestedEventArgs* args, const ttm::ApiReply& reply);
+    void pollRequests();
     void receiveFiles(ICoreWebView2WebMessageReceivedEventArgs* args);
     void post(std::wstring_view key, std::wstring_view value = {}) const;
     void defer(std::function<void()> action);
@@ -138,102 +150,27 @@ struct Window : std::enable_shared_from_this<Window> {
 struct App {
     HINSTANCE instance;
     const fs::path directory;
-    Handle job;
-    Handle backend;
-    Handle pipe;
+    ttm::ApiWorker api;
     ComPtr<ICoreWebView2Environment> environment;
     std::shared_ptr<Window> main, detail;
     std::unordered_map<std::wstring, std::wstring> drafts;
-    std::string startupOutput;
-    std::wstring origin, startUrl;
     ULONGLONG deadline = 0;
 
-    bool startBackend(const std::wstring& options);
+    App(HINSTANCE instance, fs::path directory, std::optional<fs::path> explicitPath, bool demo)
+        : instance(instance), directory(std::move(directory)), api(this->directory, std::move(explicitPath), demo) {}
+
     void pollStartup();
     void openDetail(std::wstring id, std::wstring scope);
     void fail(const wchar_t* error) const {
         MessageBoxW(main ? main->hwnd : nullptr, error, L"ToDoTaskManager", MB_OK | MB_ICONERROR);
         if (main && main->hwnd) DestroyWindow(main->hwnd);
     }
-    bool localPage(std::wstring_view url) const {
-        return !origin.empty() && url.starts_with(origin + L"/");
-    }
 };
 
-bool App::startBackend(const std::wstring& options) {
-    job.reset(CreateJobObjectW(nullptr, nullptr));
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    // Programs opened from a task link have their own lifetime.
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
-    if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
-        return false;
-
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
-    HANDLE read = nullptr;
-    HANDLE write = nullptr;
-    if (!CreatePipe(&read, &write, &attributes, 0)) return false;
-    pipe.reset(read);
-    Handle output(write);
-    if (!SetHandleInformation(pipe.get(), HANDLE_FLAG_INHERIT, 0)) return false;
-    Handle input(CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (input.get() == INVALID_HANDLE_VALUE) return false;
-
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = input.get();
-    startup.hStdError = input.get();
-    startup.hStdOutput = output.get();
-    PROCESS_INFORMATION process{};
-    const auto executable = directory / L"ttm-backend.exe";
-    std::wstring command = L"\"" + executable.wstring() + L"\" " + options;
-    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, directory.c_str(), &startup, &process))
-        return false;
-    backend.reset(process.hProcess);
-    Handle thread(process.hThread);
-    if (!AssignProcessToJobObject(job.get(), backend.get()) || ResumeThread(thread.get()) == DWORD(-1)) {
-        TerminateProcess(backend.get(), 1);
-        return false;
-    }
-    deadline = GetTickCount64() + 20000;
-    return true;
-}
-
 void App::pollStartup() {
-    if (WaitForSingleObject(backend.get(), 0) == WAIT_OBJECT_0) {
+    if (main->ready || GetTickCount64() >= deadline) {
         KillTimer(main->hwnd, startupTimer);
-        fail(L"データ処理を開始できませんでした。開発版のフォルダー全体を確認してください。");
-        return;
-    }
-    if (startUrl.empty()) {
-        DWORD available = 0, count = 0;
-        std::array<char, 4096> bytes{};
-        if (PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, &available, nullptr) && available
-            && ReadFile(pipe.get(), bytes.data(), std::min<DWORD>(available, DWORD(bytes.size())), &count, nullptr)) {
-            startupOutput.append(bytes.data(), count);
-            static const std::regex address(R"((?:^|\n)TTM_URL=(http://127\.0\.0\.1:[0-9]{1,5})/\?token=([A-Za-z0-9_-]+)\r?\n)");
-            std::smatch match;
-            if (std::regex_search(startupOutput, match, address)) {
-                const auto host = match[1].str();
-                const auto token = match[2].str();
-                origin.assign(host.begin(), host.end());
-                startUrl = origin + L"/?token=" + std::wstring(token.begin(), token.end());
-                startupOutput.clear();
-                main->navigate();
-            } else if (startupOutput.size() > 16384) {
-                startupOutput.erase(0, startupOutput.size() - 4096);
-            }
-        }
-    }
-    if (main->ready) {
-        KillTimer(main->hwnd, startupTimer);
-        pipe.reset();
-    } else if (GetTickCount64() >= deadline) {
-        KillTimer(main->hwnd, startupTimer);
-        fail(L"画面の読み込みがタイムアウトしました。");
+        if (!main->ready) fail(L"画面の読み込みがタイムアウトしました。");
     }
 }
 
@@ -319,9 +256,13 @@ void Window::setupBrowser(ICoreWebView2Controller* instance) {
             args->get_Uri(&raw);
             const auto url = takeString(raw);
             const auto window = weak.lock();
-            if (!window || (!window->app.localPage(url)
-                && !url.starts_with(L"blob:" + window->app.origin + L"/"))) args->put_Cancel(TRUE);
+            if (!window || (!url.starts_with(localRoot)
+                && !url.starts_with(L"blob:https://app.todo-task-manager.invalid/"))) args->put_Cancel(TRUE);
             return S_OK;
+        }).Get(), &token);
+    view->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+            return args->put_Cancel(TRUE);
         }).Get(), &token);
     view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
         [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
@@ -332,6 +273,22 @@ void Window::setupBrowser(ICoreWebView2Controller* instance) {
             if (const auto window = weak.lock(); window && window->hwnd) window->message(args);
             return S_OK;
         }).Get(), &token);
+    ComPtr<ICoreWebView2_22> sourceFilter;
+    const auto filter = SUCCEEDED(view.As(&sourceFilter))
+        ? sourceFilter->AddWebResourceRequestedFilterWithRequestSourceKinds(
+            L"https://app.todo-task-manager.invalid/*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT)
+        : view->AddWebResourceRequestedFilter(L"https://app.todo-task-manager.invalid/*",
+                                             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    if (FAILED(filter) || FAILED(view->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+        [weak](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+            if (const auto window = weak.lock(); window && window->hwnd) window->resource(args);
+            return S_OK;
+        }).Get(), &token))) {
+        if (detail()) closeDetail({});
+        else app.fail(L"アプリ内の画面を準備できませんでした。");
+        return;
+    }
     ComPtr<ICoreWebView2_4> downloads;
     if (SUCCEEDED(view.As(&downloads))) {
         downloads->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>(
@@ -362,10 +319,139 @@ void Window::setupBrowser(ICoreWebView2Controller* instance) {
 }
 
 void Window::navigate() {
-    if (navigated || !view || app.startUrl.empty()) return;
+    if (navigated || !view) return;
     navigated = true;
-    if (detail()) view->Navigate((app.origin + L"/#detail=" + task).c_str());
-    else view->Navigate(app.startUrl.c_str());
+    const auto url = std::wstring(localRoot) + (detail() ? L"#detail=" + task : L"");
+    view->Navigate(url.c_str());
+}
+
+void Window::sendResponse(ICoreWebView2WebResourceRequestedEventArgs* args, int status,
+                          const std::string& bytes, std::wstring_view type) {
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), static_cast<UINT>(bytes.size())));
+    if (!stream) return;
+
+    const wchar_t* phrase = status == 200 ? L"OK" : status == 201 ? L"Created" : status == 404 ? L"Not Found"
+        : status == 403 ? L"Forbidden" : status == 409 ? L"Conflict" : status == 413 ? L"Content Too Large"
+        : status == 415 ? L"Unsupported Media Type" : status >= 500 ? L"Internal Server Error" : L"Bad Request";
+    const auto headers = L"Content-Type: " + std::wstring(type)
+        + L"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+          L"Referrer-Policy: no-referrer\r\n"
+          L"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+          L"img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n";
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    if (SUCCEEDED(app.environment->CreateWebResourceResponse(stream.Get(), status, phrase, headers.c_str(), &response)))
+        args->put_Response(response.Get());
+}
+
+void Window::sendJson(ICoreWebView2WebResourceRequestedEventArgs* args, const ttm::ApiReply& reply) {
+    sendResponse(args, reply.status, reply.body.dump(-1, ' ', false, ttm::Json::error_handler_t::replace),
+                 L"application/json; charset=utf-8");
+}
+
+void Window::resource(ICoreWebView2WebResourceRequestedEventArgs* args) {
+    try {
+        ComPtr<ICoreWebView2WebResourceRequest> request;
+        if (FAILED(args->get_Request(&request)) || !request) throw ttm::AppError("要求を読み取れません。");
+        wchar_t* raw = nullptr;
+        request->get_Uri(&raw);
+        auto uri = takeString(raw);
+        if (!uri.starts_with(localRoot)) throw ttm::AppError("接続先が正しくありません。", 403);
+        const auto suffix = std::wstring_view(uri).substr(localOrigin.size());
+        const auto path = suffix.substr(0, suffix.find_first_of(L"?#"));
+        raw = nullptr;
+        request->get_Method(&raw);
+        const auto method = takeString(raw);
+
+        if (!path.starts_with(L"/api/")) {
+            if (method != L"GET") throw ttm::AppError("ページまたはファイルが見つかりません。", 404);
+            constexpr std::wstring_view filenames[] = {
+                L"/index.html", L"/app.js", L"/desktop.js", L"/calendar.js", L"/select.js", L"/links.js",
+                L"/reorder.js", L"/styles.css", L"/notebook.css",
+            };
+            const auto asset = path == L"/" ? L"/index.html" : path;
+            if (std::find(std::begin(filenames), std::end(filenames), asset) == std::end(filenames))
+                throw ttm::AppError("ページまたはファイルが見つかりません。", 404);
+            std::ifstream file(app.directory / L"web" / asset.substr(1), std::ios::binary);
+            if (!file) throw ttm::AppError("画面ファイルが見つかりません。webフォルダーを確認してください。", 404);
+            std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            const auto type = asset.ends_with(L".js") ? L"text/javascript; charset=utf-8"
+                : asset.ends_with(L".css") ? L"text/css; charset=utf-8" : L"text/html; charset=utf-8";
+            sendResponse(args, 200, bytes, type);
+            return;
+        }
+
+        raw = nullptr;
+        if (!view || FAILED(view->get_Source(&raw)) || !takeString(raw).starts_with(localRoot))
+            throw ttm::AppError("接続先が正しくありません。", 403);
+        ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+        if (FAILED(request->get_Headers(&headers)) || !headers) throw ttm::AppError("要求を読み取れません。");
+        const auto header = [&headers](const wchar_t* name) {
+            wchar_t* value = nullptr;
+            headers->GetHeader(name, &value);
+            return takeString(value);
+        };
+        const auto site = header(L"Sec-Fetch-Site");
+        if ((!site.empty() && site != L"same-origin")
+            || (method != L"GET" && header(L"Origin") != localOrigin))
+            throw ttm::AppError("別のサイトからの更新要求は受け付けません。", 403);
+        std::string body;
+        if (method != L"GET" && method != L"DELETE") {
+            const auto type = header(L"Content-Type");
+            if (std::wstring_view(type).substr(0, type.find(L';')) != L"application/json")
+                throw ttm::AppError("Content-Typeはapplication/jsonを指定してください。", 415);
+            ComPtr<IStream> stream;
+            request->get_Content(&stream);
+            if (stream) {
+                std::array<char, 16384> buffer{};
+                ULONG count = 0;
+                do {
+                    const auto result = stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &count);
+                    if (FAILED(result)) throw ttm::AppError("JSONを読み取れませんでした。");
+                    if (body.size() + count > ttm::maxBodyBytes)
+                        throw ttm::AppError("リクエストのサイズが上限を超えています。", 413);
+                    body.append(buffer.data(), count);
+                } while (count != 0);
+            }
+        }
+
+        PendingRequest pending;
+        pending.args = args;
+        const auto narrowMethod = ttm::utf8(method);
+        const auto narrowPath = ttm::utf8(path);
+        if (!SetTimer(hwnd, requestTimer, 10, nullptr))
+            throw ttm::AppError("要求を処理できませんでした。", 500);
+        if (FAILED(args->GetDeferral(&pending.deferral)))
+            throw ttm::AppError("要求を処理できませんでした。", 500);
+        try {
+            pending.result = app.api.submit(narrowMethod, narrowPath, std::move(body));
+            requests.push_back(std::move(pending));
+        } catch (...) {
+            if (pending.deferral) pending.deferral->Complete();
+            throw;
+        }
+    } catch (const ttm::AppError& error) {
+        sendJson(args, {error.status, {{"error", error.what()}}});
+    } catch (const std::exception&) {
+        sendJson(args, {500, {{"error", "画面の要求を処理できませんでした。"}}});
+    }
+}
+
+void Window::pollRequests() {
+    for (auto item = requests.begin(); item != requests.end();) {
+        if (item->result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            ++item;
+            continue;
+        }
+        try {
+            sendJson(item->args.Get(), item->result.get());
+        } catch (const std::exception&) {
+            sendJson(item->args.Get(), {500, {{"error", "画面の要求を処理できませんでした。"}}});
+        }
+        item->deferral->Complete();
+        item = requests.erase(item);
+    }
+    if (requests.empty()) KillTimer(hwnd, requestTimer);
 }
 
 void Window::resizeBrowser() {
@@ -462,7 +548,7 @@ void Window::message(ICoreWebView2WebMessageReceivedEventArgs* args) {
     wchar_t* raw = nullptr;
     args->get_Source(&raw);
     const auto source = takeString(raw);
-    if (!app.localPage(source)) return;
+    if (!source.starts_with(localRoot)) return;
     raw = nullptr;
     if (FAILED(args->TryGetWebMessageAsString(&raw))) return;
     const auto text = takeString(raw);
@@ -560,6 +646,9 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
         }
         break;
     case WM_DESTROY:
+        KillTimer(hwnd, requestTimer);
+        for (auto& request : window->requests) request.deferral->Complete();
+        window->requests.clear();
         if (window->controller) window->controller->Close();
         window->view.Reset();
         window->controller.Reset();
@@ -571,6 +660,7 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
         break;
     case WM_TIMER:
         if (!window->detail() && wparam == startupTimer) window->app.pollStartup();
+        if (wparam == requestTimer) window->pollRequests();
         return 0;
     case runDeferred: {
         const auto action = window->deferred.extract(wparam);
@@ -581,16 +671,31 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
-int run(HINSTANCE instance, const std::wstring& options) {
+int run(HINSTANCE instance) {
+    int argc = 0;
+    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> args(
+        CommandLineToArgvW(GetCommandLineW(), &argc), &LocalFree);
+    if (!args) return 1;
+    std::optional<fs::path> explicitPath;
+    bool demo = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring_view argument(args.get()[i]);
+        if (argument == L"--demo") demo = true;
+        else if (argument == L"--db" && i + 1 < argc) explicitPath = args.get()[++i];
+        else {
+            MessageBoxW(nullptr, L"起動オプションは --demo または --db <SQLite ファイル> です。", L"ToDoTaskManager", MB_OK);
+            return 2;
+        }
+    }
+    if (demo && explicitPath) {
+        MessageBoxW(nullptr, L"--demo と --db は同時に指定できません。", L"ToDoTaskManager", MB_OK);
+        return 2;
+    }
     std::wstring executable(32768, L'\0');
     const auto length = GetModuleFileNameW(nullptr, executable.data(), DWORD(executable.size()));
     if (!length || length == executable.size()) return 1;
     executable.resize(length);
-    App app{instance, fs::path(executable).parent_path()};
-    if (!app.startBackend(options)) {
-        app.fail(L"データ処理を起動できませんでした。ttm-backend.exe と backend-runtime を確認してください。");
-        return 1;
-    }
+    App app(instance, fs::path(executable).parent_path(), std::move(explicitPath), demo);
     WNDCLASSEXW descriptor{};
     descriptor.cbSize = sizeof(descriptor);
     descriptor.hInstance = instance;
@@ -602,7 +707,8 @@ int run(HINSTANCE instance, const std::wstring& options) {
     if (!RegisterClassExW(&descriptor)) return 1;
     app.main = std::make_shared<Window>(app);
     if (!app.main->create(nullptr)) return 1;
-    SetTimer(app.main->hwnd, startupTimer, 15, nullptr);
+    app.deadline = GetTickCount64() + 20000;
+    SetTimer(app.main->hwnd, startupTimer, 100, nullptr);
     const auto profile = app.directory / L"webview-data";
     const auto created = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
@@ -629,9 +735,9 @@ int run(HINSTANCE instance, const std::wstring& options) {
 }
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR options, int) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
-    const int result = run(instance, options ? options : L"");
+    const int result = run(instance);
     CoUninitialize();
     return result;
 }
