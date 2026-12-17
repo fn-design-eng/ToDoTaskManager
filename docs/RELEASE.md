@@ -1,6 +1,6 @@
 # GitHubでの公開・配布手順
 
-公開先は [fnkuroko-design/ToDoTaskManager](https://github.com/fnkuroko-design/ToDoTaskManager) です。以下は次の版を公開するときの手順です。
+公開先は [fnkuroko-design/ToDoTaskManager](https://github.com/fnkuroko-design/ToDoTaskManager) です。以下は v0.2.x の Python 版の公開手順です。[C++ 開発版のビルド](CPP_DEV.md) は別の手順で行います。
 
 v0.2.4は、完成済みのZIPと対応するソースコミット `925dfb6bd854557f0c5ea192f11f4af235270cf9` を使用します。公開案内などの文書更新はmainブランチで管理し、完成済みZIPは上書きしません。初回公開v0.2.3の対応コミットは `8348f133def5d66ee162d301a8956bc367ca2851` です。
 
