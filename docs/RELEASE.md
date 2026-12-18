@@ -1,6 +1,22 @@
 # GitHubでの公開・配布手順
 
-公開先は [fn-design-eng/ToDoTaskManager](https://github.com/fn-design-eng/ToDoTaskManager) です。以下は v0.2.x の Python 版の公開手順です。[C++ 開発版のビルド](CPP_DEV.md) は別の手順で行います。
+公開先は [fn-design-eng/ToDoTaskManager](https://github.com/fn-design-eng/ToDoTaskManager) です。
+
+## v1.0.0 以降の C++ 版
+
+Visual Studio 2022 の C++ ビルドツール、Windows SDK、CMake 3.24 以上と Microsoft.Web.WebView2 NuGet パッケージ 1.0.3650.58 を用意します。SDK を NuGet キャッシュ以外に展開したときは `-WebView2Sdk` に展開先を指定します。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot release
+```
+
+- `dist/1.0.0/ToDoTaskManager/` に EXE、`web/`、起動案内とライセンスを配置します。
+- `release/ToDoTaskManager-1.0.0-windows-x64.zip` と同名の `.zip.sha256` を作成します。`data/` や `settings.json` は利用時に作成されます。
+- 正式版のコミットと EXE の版を確認し、ZIP の整合性、同梱ファイル、SHA-256 を検証します。旧 SQLite・JSON の互換性は `scripts/check_cpp_api.py` で確認します。
+- 正式版のコミットに対応するタグを push し、GitHub Release の下書きに ZIP と SHA-256 を添付します。公開後は未認証で両方をダウンロードし、公開前のハッシュと照合します。
+- WebView2 Runtime は利用者の Windows 側のものを使います。配布内容と条文は [C++ 版の第三者ライセンス](../THIRD_PARTY_NOTICES_CXX.md) に記載します。Python 版の対応ソースと既存 ZIP は各旧版の Release に保存します。
+
+## v0.2.x の Python 版
 
 v0.2.4は、完成済みのZIPと対応するソースコミット `925dfb6bd854557f0c5ea192f11f4af235270cf9` を使用します。公開案内などの文書更新はmainブランチで管理し、完成済みZIPは上書きしません。初回公開v0.2.3の対応コミットは `8348f133def5d66ee162d301a8956bc367ca2851` です。
 

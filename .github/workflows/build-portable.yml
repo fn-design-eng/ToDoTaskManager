@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - 'v*'
+      - 'v[1-9]*'
 
 permissions:
   contents: read
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -23,18 +23,55 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests
-      - run: node --check web/app.js
-      - run: node --check web/calendar.js
-      - run: node --check web/select.js
-      - run: node --check web/links.js
-      - run: node --check web/reorder.js
-      - name: Build EXE and ZIP
+      - name: Restore WebView2 SDK
         shell: pwsh
-        run: ./scripts/build.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = Join-Path $env:RUNNER_TEMP 'nuget-packages'
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3650.58 -Source https://api.nuget.org/v3/index.json -OutputDirectory $packages -ExcludeVersion -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'WebView2 SDK download failed.' }
+          $sdk = Join-Path $packages 'Microsoft.Web.WebView2'
+          if (!(Test-Path -LiteralPath (Join-Path $sdk 'build/native/include/WebView2.h'))) { throw 'WebView2 SDK is missing.' }
+          "WEBVIEW2_SDK_PATH=$sdk" >> $env:GITHUB_ENV
+      - name: Check JavaScript syntax
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem web -Filter *.js -File) {
+            node --check $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $file" }
+          }
+      - name: Build portable archive
+        shell: pwsh
+        run: ./scripts/build-cpp.ps1 -ArchiveRoot release -WebView2Sdk $env:WEBVIEW2_SDK_PATH
+      - name: Check C++ API compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build build/native-release-1.0.0 --config Release --target ttm-api-check
+          if ($LASTEXITCODE -ne 0) { throw 'API driver build failed.' }
+          python scripts/check_cpp_api.py --driver build/native-release-1.0.0/Release/ttm-api-check.exe
+          if ($LASTEXITCODE -ne 0) { throw 'API compatibility check failed.' }
+      - name: Verify archive and checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem release -Filter *.zip -File)
+          $checksums = @(Get-ChildItem release -Filter *.sha256 -File)
+          if ($archives.Count -ne 1 -or $checksums.Count -ne 1) { throw 'Expected one ZIP and one SHA-256 file.' }
+          $expected = (Get-Content -LiteralPath $checksums[0].FullName -Raw).Trim().Split()[0]
+          $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash
+          if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $expected) { throw 'Archive SHA-256 mismatch.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($archives[0].FullName)
+          try {
+            if (!($zip.Entries | Where-Object { $_.FullName -match '(^|/)ToDoTaskManager\.exe$' })) { throw 'EXE missing from archive.' }
+          } finally {
+            $zip.Dispose()
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ToDoTaskManager-windows-x64
-          path: release/*
+          path: |
+            release/*.zip
+            release/*.sha256
           if-no-files-found: error
