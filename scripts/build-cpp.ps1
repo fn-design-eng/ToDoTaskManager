@@ -1,15 +1,31 @@
 ﻿param(
     [string]$DestinationRoot,
-    [string]$WebView2Sdk
+    [string]$WebView2Sdk,
+    [string]$ArchiveRoot
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$version = '1.0.0'
 if (!$DestinationRoot) { $DestinationRoot = Join-Path $root 'dist' }
-$nativeBuild = Join-Path $root 'build/native'
+$nativeBuild = Join-Path $root "build/native-release-$version"
+$versionDir = Join-Path $DestinationRoot $version
+$destination = Join-Path $versionDir 'ToDoTaskManager'
 
 Push-Location $root
 try {
+    if (Test-Path -LiteralPath $versionDir) { throw "Destination already exists: $versionDir" }
+    if ($ArchiveRoot) {
+        $archive = Join-Path $ArchiveRoot "ToDoTaskManager-$version-windows-x64.zip"
+        $checksum = "$archive.sha256"
+        if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $checksum)) {
+            throw "Archive or checksum already exists: $archive"
+        }
+    }
+    foreach ($file in @('docs/PORTABLE.md', 'THIRD_PARTY_NOTICES_CXX.md')) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required file missing: $file" }
+    }
+
     $configure = @('-S', '.', '-B', $nativeBuild, '-G', 'Visual Studio 17 2022', '-A', 'x64')
     if ($WebView2Sdk) { $configure += "-DWEBVIEW2_SDK=$WebView2Sdk" }
     cmake @configure
@@ -18,18 +34,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'C++ build failed.' }
 
     $exe = Join-Path $nativeBuild 'Release/ToDoTaskManager.exe'
-    $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
-    if ($version -notmatch '^\d+\.\d+\.\d+-dev\.\d+$') { throw "Unexpected dev version $version" }
-    $versionDir = Join-Path $DestinationRoot $version
-    if (Test-Path -LiteralPath $versionDir) { throw "Destination already exists: $versionDir" }
+    $actualVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    if ($actualVersion -ne $version) { throw "Unexpected version $actualVersion" }
 
-    $destination = Join-Path $versionDir 'ToDoTaskManager'
     New-Item -ItemType Directory -Path $destination | Out-Null
     Copy-Item -LiteralPath $exe -Destination $destination
     Copy-Item -LiteralPath (Join-Path $nativeBuild 'Release/web') -Recurse -Destination $destination
     Copy-Item -LiteralPath 'scripts/demo.cmd' -Destination (Join-Path $destination 'サンプルを見る.cmd')
     Copy-Item -LiteralPath 'LICENSE' -Destination $destination
-    Copy-Item -LiteralPath 'docs/CPP_DEV.md' -Destination (Join-Path $destination 'README.md')
+    Copy-Item -LiteralPath 'docs/PORTABLE.md' -Destination (Join-Path $destination 'README.md')
+    Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES_CXX.md' -Destination (Join-Path $destination 'THIRD_PARTY_NOTICES.md')
     $notices = Join-Path $destination 'licenses'
     New-Item -ItemType Directory -Path $notices | Out-Null
     Copy-Item -LiteralPath (Join-Path $nativeBuild 'generated/nlohmann-JSON-LICENSE.txt') -Destination $notices
@@ -37,6 +51,26 @@ try {
     $sdkPath = $sdkLine.Matches[0].Groups[1].Value
     Copy-Item -LiteralPath (Join-Path $sdkPath 'LICENSE.txt') -Destination (Join-Path $notices 'WebView2-SDK-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $sdkPath 'NOTICE.txt') -Destination (Join-Path $notices 'WebView2-SDK-NOTICE.txt')
+
+    if ($ArchiveRoot) {
+        New-Item -ItemType Directory -Path $ArchiveRoot -Force | Out-Null
+        $temporaryArchive = Join-Path $ArchiveRoot ("ttm-" + [guid]::NewGuid().ToString('N') + '.zip')
+        $temporaryChecksum = "$temporaryArchive.sha256"
+        try {
+            $items = @(Get-ChildItem -LiteralPath $destination -Force | Select-Object -ExpandProperty FullName)
+            Compress-Archive -LiteralPath $items -DestinationPath $temporaryArchive
+            $hash = (Get-FileHash -LiteralPath $temporaryArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashLine = "$hash  " + (Split-Path $archive -Leaf)
+            Set-Content -LiteralPath $temporaryChecksum -Value $hashLine -Encoding ascii
+            Move-Item -LiteralPath $temporaryArchive -Destination $archive
+            Move-Item -LiteralPath $temporaryChecksum -Destination $checksum
+        } finally {
+            if (Test-Path -LiteralPath $temporaryArchive) { Remove-Item -LiteralPath $temporaryArchive }
+            if (Test-Path -LiteralPath $temporaryChecksum) { Remove-Item -LiteralPath $temporaryChecksum }
+        }
+        Write-Output $archive
+        Write-Output $checksum
+    }
     Write-Output $destination
 } finally {
     Pop-Location

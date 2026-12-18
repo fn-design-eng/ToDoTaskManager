@@ -1,10 +1,10 @@
-# ToDoTaskManager
+# ToDoTaskManager 1.0.0
 
-現在の開発版は C++ ベースの **1.0.0-dev.3** です。[開発版の起動・ビルドと検証記録](docs/CPP_DEV.md) を参照してください。以下のダウンロードと開発手順は公開済みの v0.2.4 向けです。
+C++ ベースの Windows x64 版です。起動を高速化し、v0.2.4 の画面構成と SQLite・JSON の互換性を引き継いでいます。
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[Windows版ZIPをダウンロード](https://github.com/fnkuroko-design/ToDoTaskManager/releases/download/v0.2.4/ToDoTaskManager-0.2.4-windows-x64.zip)** ／ [リリース一覧](https://github.com/fnkuroko-design/ToDoTaskManager/releases)
+**[Windows x64 版 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
@@ -14,11 +14,11 @@ Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに
 
 ## 起動
 
-配布フォルダーの **ToDoTaskManager.exe** を実行します。インストーラやPythonのインストールは不要です。`_internal` を含むフォルダー全体を保管・移動してください。
+ZIP をすべて展開し、配布フォルダーの **ToDoTaskManager.exe** を実行します。Microsoft Edge WebView2 Runtime が必要です。[起動と旧版からの引き継ぎ](docs/PORTABLE.md) を参照してください。
 
 起動時のサイズは、表示するタスク名の長さ・件数・分類の開閉状態に合わせて調整します。初期幅は通常360〜520px、高さは画面の約80%を上限とし、多い場合はスクロールします。起動後は手動でサイズを変更でき、追加や折りたたみのたびには伸縮しません。最小サイズは320×300pxです。狭い幅では画面内のアプリ名を省き、タスク欄を広く使います。
 
-Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.md) を参照してください。
+C++ 移行時の計測と検証は [開発版の検証記録](docs/CPP_DEV.md) を参照してください。
 
 初回は実行ファイルの隣に `data/tasks.sqlite3` を作成します。上部の「保存先・バックアップ」から任意の場所のデータファイルを選択できます。選択先は `settings.json` に記憶し、次回から自動で読み込みます。保存先が見つからないときは復旧画面を表示し、別の空データへ自動で切り替えません。実行フォルダーには書き込み権限が必要です。
 
@@ -50,29 +50,18 @@ Windows x64向けです。検証範囲は [docs/VALIDATION.md](docs/VALIDATION.m
 
 ## 旧版からの更新
 
-旧版を保持したまま、新版を別フォルダーへ展開してください。新版の「保存先・バックアップ → 既存ファイルを開く」で旧版のSQLiteを選択します。タスク・コメント・資料・履歴を引き継ぎます。
+旧版でデータベースをバックアップし、旧版を終了してから、新版を別フォルダーに展開してください。新版の「保存先・バックアップ → 既存ファイルを開く」で旧版の SQLite を選択すると、タスク・コメント・資料・履歴を引き継げます。旧版で書き出した JSON も復元できます。
 
-既存DBには順序用テーブルと表示設定を追加します。旧JSONも読み込めます。旧版は新しい順序・開閉状態を扱わないため、更新後は新版を使用してください。
+## C++ 版のビルド
 
-## v0.2.4 の開発・ビルド
-
-Python 3.12、PySide6 6.11.0、PyInstaller 6.19.0を使用します。
+Visual Studio 2022 の C++ ビルドツール、Windows SDK、CMake 3.24 以上と Microsoft.Web.WebView2 NuGet パッケージ 1.0.3650.58 を使用します。
 
 ```powershell
-$env:PYTHONUTF8 = '1'
-python -m pip install -r requirements.txt
-python app.py
-python -m unittest discover -s tests
-node --check web/app.js
-node --check web/reorder.js
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1
-python scripts/check_delete_task.py --exe dist/0.2.4/ToDoTaskManager/ToDoTaskManager.exe
+powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot release
 ```
 
-`dist/0.2.4/ToDoTaskManager/` が配布フォルダーです。`ToDoTaskManager.exe --demo` または同梱の `サンプルを見る.cmd` は通常データ・設定とは別のサンプルを開きます。
+配布 ZIP と SHA-256 は `release/` に出力します。詳しくは [公開手順](docs/RELEASE.md) を参照してください。
 
-## 公開管理とライセンス
+## ソースコードとライセンス
 
-ソースコードは [GitHub](https://github.com/fnkuroko-design/ToDoTaskManager) で公開しています。個人データ・保存先設定・バックアップ・生成物はGitから除外します。
-
-自作コードは [MIT](LICENSE) です。依存ライブラリの条件は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。Qt・PySide6の対応ソースも同じReleaseから取得できます。[対応ソース](docs/SOURCES.md) / [公開手順](docs/RELEASE.md) / [UI調査](docs/UI_RESEARCH.md)
+自作コードは [MIT](LICENSE) です。同梱ライブラリは [C++ 版の第三者ライセンス](THIRD_PARTY_NOTICES_CXX.md) を参照してください。Python 版の Qt・PySide6 対応ソースは [旧版のリリース](https://github.com/fn-design-eng/ToDoTaskManager/releases/tag/v0.2.4) にあります。

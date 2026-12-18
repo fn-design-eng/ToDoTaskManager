@@ -9,7 +9,7 @@ IDI_APP ICON "../assets/icon.ico"
 FILEVERSION TTM_VERSION_NUMBERS
 PRODUCTVERSION TTM_VERSION_NUMBERS
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
-FILEFLAGS VS_FF_PRERELEASE
+FILEFLAGS 0x0L
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -17,7 +17,7 @@ BEGIN
     BEGIN
         BLOCK "041104B0"
         BEGIN
-            VALUE "FileDescription", "ToDoTaskManager C++ 開発版\0"
+            VALUE "FileDescription", "ToDoTaskManager\0"
             VALUE "FileVersion", TTM_VERSION_TEXT "\0"
             VALUE "ProductName", "ToDoTaskManager\0"
             VALUE "ProductVersion", TTM_VERSION_TEXT "\0"
