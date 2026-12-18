@@ -111,7 +111,8 @@ class CompatibilityTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="ttm-api-")
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        # Windows CI can supply TEMP with an 8.3 short directory name.
+        self.root = Path(temp.name).resolve(strict=True)
         self.py_dir, self.cpp_dir = self.root / "python", self.root / "cpp"
         self.py_dir.mkdir()
         self.cpp_dir.mkdir()
