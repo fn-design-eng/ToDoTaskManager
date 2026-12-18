@@ -3,6 +3,8 @@
 /settings.json
 /settings.json.tmp
 /.settings.json.*.tmp
+/window-settings.json
+/.window-settings.json.*.tmp
 /backups/
 *.sqlite3
 *.sqlite3-wal

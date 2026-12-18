@@ -76,6 +76,7 @@ std::string color(const Json& value);
 std::string nowIso();
 std::string newId();
 std::string systemTheme();
+void writeJsonAtomically(const fs::path& path, const Json& value);
 std::string normalizeLinkTarget(std::string target);
 void validateLinkTarget(std::string_view kind, std::string_view target, bool checkExists);
 

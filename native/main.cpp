@@ -159,6 +159,7 @@ struct Window : std::enable_shared_from_this<Window> {
 struct App {
     HINSTANCE instance;
     const fs::path directory;
+    const bool demo;
     ttm::ApiWorker api;
     ComPtr<ICoreWebView2Environment> environment;
     std::shared_ptr<Window> main, detail;
@@ -166,7 +167,22 @@ struct App {
     ULONGLONG deadline = 0;
 
     App(HINSTANCE instance, fs::path directory, std::optional<fs::path> explicitPath, bool demo)
-        : instance(instance), directory(std::move(directory)), api(this->directory, std::move(explicitPath), demo) {}
+        : instance(instance), directory(std::move(directory)), demo(demo), api(this->directory, std::move(explicitPath), demo) {}
+
+    bool readAlwaysOnTop() const {
+        if (demo) return false;
+        try {
+            std::ifstream input(directory / L"window-settings.json", std::ios::binary);
+            if (!input) return false;
+            const auto settings = ttm::Json::parse(input);
+            return settings.is_object() && settings.contains("always_on_top") && settings["always_on_top"].is_boolean()
+                && settings["always_on_top"].get<bool>();
+        } catch (...) { return false; }
+    }
+
+    void saveAlwaysOnTop(bool enabled) const {
+        if (!demo) ttm::writeJsonAtomically(directory / L"window-settings.json", {{"always_on_top", enabled}});
+    }
 
     void pollStartup();
     void openDetail(std::wstring id, std::wstring scope);
@@ -199,12 +215,17 @@ void App::openDetail(std::wstring id, std::wstring scope) {
 
 bool Window::create(HWND parent) {
     const auto title = detail() ? L"タスクの詳細" : L"ToDoTaskManager";
-    hwnd = CreateWindowExW(detail() ? WS_EX_DLGMODALFRAME : 0, windowClass, title, WS_OVERLAPPEDWINDOW,
+    DWORD extendedStyle = detail() ? WS_EX_DLGMODALFRAME : 0;
+    if (!detail() && app.readAlwaysOnTop()) extendedStyle |= WS_EX_TOPMOST;
+    hwnd = CreateWindowExW(extendedStyle, windowClass, title, WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 520, 360, parent, nullptr, app.instance, this);
     if (!hwnd) return false;
 
     updateTitleTheme(hwnd);
-    if (!detail()) addAlwaysOnTopMenu();
+    if (!detail()) {
+        addAlwaysOnTopMenu();
+        updateAlwaysOnTopMenu();
+    }
 
     const auto area = workArea(parent ? parent : hwnd);
     const auto dpi = int(GetDpiForWindow(hwnd));
@@ -255,8 +276,18 @@ void Window::updateAlwaysOnTopMenu() {
 
 void Window::toggleAlwaysOnTop() {
     const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-    SetWindowPos(hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    if (!SetWindowPos(hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, flags)) {
+        MessageBoxW(hwnd, L"最前面表示を切り替えられませんでした。", L"ToDoTaskManager", MB_OK | MB_ICONERROR);
+        return;
+    }
+    try {
+        app.saveAlwaysOnTop(!topmost);
+    } catch (...) {
+        SetWindowPos(hwnd, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        MessageBoxW(hwnd, L"最前面表示の設定を保存できません。アプリのフォルダーへのアクセス権を確認してください。",
+                    L"ToDoTaskManager", MB_OK | MB_ICONERROR);
+    }
     updateAlwaysOnTopMenu();
 }
 

@@ -11,7 +11,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot rele
 ```
 
 - `dist/<バージョン>/ToDoTaskManager/` に EXE、`web/`、起動案内とライセンスを配置します。
-- `release/ToDoTaskManager-<バージョン>-windows-x64.zip` と同名の `.zip.sha256` を作成します。ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。`data/` や `settings.json` は利用時に作成されます。
+- `release/ToDoTaskManager-<バージョン>-windows-x64.zip` と同名の `.zip.sha256` を作成します。ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。`data/` や `settings.json`、`window-settings.json` は利用時に作成されます。
 - 正式版のコミットと EXE の版を確認し、ZIP の整合性、同梱ファイル、SHA-256 を検証します。旧 SQLite・JSON の互換性は `scripts/check_cpp_api.py` で確認します。
 - 正式版のコミットに対応するタグを push し、GitHub Release の下書きに ZIP と SHA-256 を添付します。公開後は未認証で両方をダウンロードし、公開前のハッシュと照合します。
 - WebView2 Runtime は利用者の Windows 側のものを使います。配布内容と条文は [C++ 版の第三者ライセンス](../THIRD_PARTY_NOTICES_CXX.md) に記載します。Python 版の対応ソースと既存 ZIP は各旧版の Release に保存します。
@@ -35,7 +35,7 @@ v0.2.4は、完成済みのZIPと対応するソースコミット `925dfb6bd854
 2. `python -m unittest discover -s tests` と `node --check web/app.js` を実行します。
 3. `scripts/build.ps1` でビルドします。EXEを起動し、分類・タスクの追加、ドラッグ移動、折りたたみ状態の再起動後の復元、完了と再開を確認します。
 4. `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` がZIPに含まれることを確認します。Qt・PySide6の対応ソースを同じReleaseに添付し、公式SHA-256と一致することを確認します。[対応ソース](SOURCES.md) も更新します。
-5. 個人データ、保存先設定、バックアップがGit・ZIPに含まれていないことを確認します。ビルドはソースの `data/` や `settings.json` を同梱しません。
+5. 個人データ、保存先設定、バックアップがGit・ZIPに含まれていないことを確認します。ビルドはソースの `data/` や各設定ファイルを同梱しません。
 6. ソースをコミットし、公開したい版に `v0.2.4` 等のタグを付けます。GitHubのReleaseを下書きで作成し、ZIP・SHA-256・対応ソースを添付してから公開します。ソースコードも同じタグで公開します。公開後は未認証でのダウンロードと添付ファイルのハッシュを確認します。
 
 `.github/workflows/build-portable.yml` はタグのpushまたは手動実行でWindows版をビルドし、Actionsの成果物としてZIPとハッシュを保存します。Releaseへの添付は公開する際に行います。

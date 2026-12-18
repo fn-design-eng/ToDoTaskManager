@@ -45,7 +45,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $formal = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -eq 'v1.0.1'
-          $version = if ($formal) { '1.0.1' } else { '1.0.1-dev.1' }
+          $version = if ($formal) { '1.0.1' } else { '1.0.1-dev.2' }
           ./scripts/build-cpp.ps1 -ArchiveRoot release -WebView2Sdk $env:WEBVIEW2_SDK_PATH -FormalRelease:$formal
           "TTM_BUILD_DIR=build/native-release-$version" >> $env:GITHUB_ENV
           "TTM_PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
@@ -79,6 +79,9 @@ jobs:
             $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             if ($names.Count -eq 0 -or @($names | Where-Object { !$_.StartsWith('ToDoTaskManager/') }).Count -gt 0) {
               throw 'Archive must contain only the ToDoTaskManager directory.'
+            }
+            if (@($names | Where-Object { $_ -match '^ToDoTaskManager/(?:data/|settings\.json$|window-settings\.json$)' }).Count -gt 0) {
+              throw 'Archive must exclude user data and settings.'
             }
             $required = @(
               'ToDoTaskManager/ToDoTaskManager.exe',
