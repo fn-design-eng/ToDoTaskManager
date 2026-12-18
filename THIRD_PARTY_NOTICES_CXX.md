@@ -1,4 +1,4 @@
-# ToDoTaskManager 1.0.0 の第三者ライセンス
+# ToDoTaskManager C++ 版の第三者ライセンス
 
 Windows x64 ポータブル版に含まれる第三者のコードと通知です。
 

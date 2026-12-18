@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <dwmapi.h>
 #include <ole2.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -32,6 +33,7 @@ constexpr UINT runDeferred = WM_APP + 1;
 constexpr UINT_PTR startupTimer = 1;
 
 constexpr UINT_PTR requestTimer = 2;
+constexpr UINT alwaysOnTopCommand = 0x1F00;
 constexpr std::wstring_view localOrigin = L"https://app.todo-task-manager.invalid";
 constexpr std::wstring_view localRoot = L"https://app.todo-task-manager.invalid/";
 
@@ -122,6 +124,7 @@ struct Window : std::enable_shared_from_this<Window> {
     bool fitted = false;
     bool closing = false;
     bool loadFailed = false;
+    bool applyingTitleTheme = false;
 
     Window(App& owner, std::wstring id = {}, std::wstring scope = {})
         : app(owner), task(std::move(id)), dataScope(std::move(scope)) {}
@@ -130,6 +133,10 @@ struct Window : std::enable_shared_from_this<Window> {
     }
     bool detail() const { return !task.empty(); }
     bool create(HWND parent);
+    void updateTitleTheme(HWND target);
+    void addAlwaysOnTopMenu();
+    void updateAlwaysOnTopMenu();
+    void toggleAlwaysOnTop();
     void createBrowser();
     void setupBrowser(ICoreWebView2Controller* instance);
     void navigate();
@@ -196,6 +203,9 @@ bool Window::create(HWND parent) {
         CW_USEDEFAULT, CW_USEDEFAULT, 520, 360, parent, nullptr, app.instance, this);
     if (!hwnd) return false;
 
+    updateTitleTheme(hwnd);
+    if (!detail()) addAlwaysOnTopMenu();
+
     const auto area = workArea(parent ? parent : hwnd);
     const auto dpi = int(GetDpiForWindow(hwnd));
     RECT size{0, 0, MulDiv(detail() ? 540 : 360, dpi, 96), MulDiv(detail() ? 530 : 320, dpi, 96)};
@@ -211,6 +221,43 @@ bool Window::create(HWND parent) {
                           : area.top + (area.bottom - area.top - height) / 2;
     SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     return true;
+}
+
+void Window::updateTitleTheme(HWND target) {
+    if (!target || applyingTitleTheme) return;
+    applyingTitleTheme = true;
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    const bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
+        && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const BOOL dark = !highContrast && ttm::systemTheme() == "dark";
+    // Attribute 20 is supported on current Windows versions. Older builds used 19.
+    constexpr auto immersiveDarkMode = static_cast<DWMWINDOWATTRIBUTE>(20);
+    constexpr auto legacyImmersiveDarkMode = static_cast<DWMWINDOWATTRIBUTE>(19);
+    if (FAILED(DwmSetWindowAttribute(target, immersiveDarkMode, &dark, sizeof(dark))))
+        DwmSetWindowAttribute(target, legacyImmersiveDarkMode, &dark, sizeof(dark));
+    applyingTitleTheme = false;
+}
+
+void Window::addAlwaysOnTopMenu() {
+    const auto menu = GetSystemMenu(hwnd, FALSE);
+    if (!menu) return;
+    if (AppendMenuW(menu, MF_SEPARATOR, 0, nullptr))
+        AppendMenuW(menu, MF_STRING | MF_UNCHECKED, alwaysOnTopCommand, L"常に前面に表示");
+}
+
+void Window::updateAlwaysOnTopMenu() {
+    if (detail()) return;
+    if (const auto menu = GetSystemMenu(hwnd, FALSE)) {
+        const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        CheckMenuItem(menu, alwaysOnTopCommand, MF_BYCOMMAND | (topmost ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+void Window::toggleAlwaysOnTop() {
+    const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    SetWindowPos(hwnd, topmost ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    updateAlwaysOnTopMenu();
 }
 
 void Window::createBrowser() {
@@ -623,6 +670,20 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
     const auto window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
     switch (message) {
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        window->updateTitleTheme(hwnd);
+        break;
+    case WM_INITMENUPOPUP:
+        if (!window->detail() && reinterpret_cast<HMENU>(wparam) == GetSystemMenu(hwnd, FALSE))
+            window->updateAlwaysOnTopMenu();
+        break;
+    case WM_SYSCOMMAND:
+        if (!window->detail() && (wparam & 0xFFF0) == alwaysOnTopCommand) {
+            window->toggleAlwaysOnTop();
+            return 0;
+        }
+        break;
     case WM_SIZE:
         window->resizeBrowser();
         return 0;

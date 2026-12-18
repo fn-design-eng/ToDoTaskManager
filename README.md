@@ -1,16 +1,22 @@
-# ToDoTaskManager 1.0.0
+# ToDoTaskManager
 
 C++ ベースの Windows x64 版です。起動を高速化し、v0.2.4 の画面構成と SQLite・JSON の互換性を引き継いでいます。
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[Windows x64 版 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
+**[公開版 v1.0.0 の Windows x64 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
 [ダークモード](docs/screenshots/narrow-dark.png)
 
 [詳細ウィンドウ](docs/screenshots/task-delete-light.png) ／ [詳細ウィンドウ・ダーク](docs/screenshots/task-delete-dark.png)
+
+## 1.0.1-dev.1 の変更
+
+- メイン画面とタスク詳細のタイトルバーが Windows のアプリ配色に追従します。
+- メイン画面のタイトルバーを右クリックするか、`Alt+Space` を押して「常に前面に表示」を切り替えられます。起動時はオフです。
+- 開発版の ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。
 
 ## 起動
 
@@ -60,7 +66,7 @@ Visual Studio 2022 の C++ ビルドツール、Windows SDK、CMake 3.24 以上�
 powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot release
 ```
 
-配布 ZIP と SHA-256 は `release/` に出力します。詳しくは [公開手順](docs/RELEASE.md) を参照してください。
+現在の既定ビルドは `1.0.1-dev.1` です。配布 ZIP と SHA-256 は `release/` に出力します。詳しくは [公開手順](docs/RELEASE.md) を参照してください。
 
 ## ソースコードとライセンス
 

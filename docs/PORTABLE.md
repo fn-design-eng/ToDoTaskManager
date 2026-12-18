@@ -1,8 +1,12 @@
-# ToDoTaskManager 1.0.0
+# ToDoTaskManager
 
-Windows x64 向けのポータブル版です。ZIP をすべて展開し、展開したフォルダーの `ToDoTaskManager.exe` を実行してください。アプリのフォルダーは、書き込みができる場所に置いてください。
+Windows x64 向けのポータブル版です。ZIP をすべて展開し、作成された `ToDoTaskManager` フォルダーの `ToDoTaskManager.exe` を実行してください。アプリのフォルダーは、書き込みができる場所に置いてください。
 
 Microsoft Edge WebView2 Runtime が必要です。見つからない場合は、Microsoft の [WebView2 ダウンロードページ](https://developer.microsoft.com/microsoft-edge/webview2/#download) から Evergreen Runtime を入手できます。
+
+## 常に前面に表示
+
+メイン画面のタイトルバーを右クリックするか、`Alt+Space` を押して「常に前面に表示」を選びます。チェックが付いている間は、メイン画面と開いた詳細が通常のウィンドウより前に表示されます。もう一度選ぶと解除されます。起動時はオフです。
 
 ## 旧版のデータを開く
 
@@ -16,4 +20,4 @@ Microsoft Edge WebView2 Runtime が必要です。見つからない場合は、
 
 `サンプルを見る.cmd` または `ToDoTaskManager.exe --demo` で、通常データから分離したサンプルを開けます。
 
-[操作説明とソースコード](https://github.com/fn-design-eng/ToDoTaskManager/tree/v1.0.0) · [リリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
+[操作説明とソースコード](https://github.com/fn-design-eng/ToDoTaskManager) · [リリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
