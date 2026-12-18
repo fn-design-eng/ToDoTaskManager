@@ -68,7 +68,7 @@ jobs:
           if ($archives[0].Name -ne $archiveName -or $checksums[0].Name -ne "$archiveName.sha256") {
             throw 'Unexpected archive or checksum name.'
           }
-          $checksumParts = (Get-Content -LiteralPath $checksums[0].FullName -Raw).Trim().Split()
+          $checksumParts = (Get-Content -LiteralPath $checksums[0].FullName -Raw).Trim() -split '\s+'
           if ($checksumParts.Count -ne 2 -or $checksumParts[1] -ne $archiveName) { throw 'Unexpected checksum content.' }
           $expected = $checksumParts[0]
           $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash
