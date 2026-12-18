@@ -1,12 +1,13 @@
 ﻿param(
     [string]$DestinationRoot,
     [string]$WebView2Sdk,
-    [string]$ArchiveRoot
+    [string]$ArchiveRoot,
+    [switch]$FormalRelease
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$version = '1.0.0'
+$version = if ($FormalRelease) { '1.0.1' } else { '1.0.1-dev.1' }
 if (!$DestinationRoot) { $DestinationRoot = Join-Path $root 'dist' }
 $nativeBuild = Join-Path $root "build/native-release-$version"
 $versionDir = Join-Path $DestinationRoot $version
@@ -27,6 +28,7 @@ try {
     }
 
     $configure = @('-S', '.', '-B', $nativeBuild, '-G', 'Visual Studio 17 2022', '-A', 'x64')
+    $configure += $(if ($FormalRelease) { '-DTTM_FORMAL_RELEASE=ON' } else { '-DTTM_FORMAL_RELEASE=OFF' })
     if ($WebView2Sdk) { $configure += "-DWEBVIEW2_SDK=$WebView2Sdk" }
     cmake @configure
     if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
@@ -57,8 +59,7 @@ try {
         $temporaryArchive = Join-Path $ArchiveRoot ("ttm-" + [guid]::NewGuid().ToString('N') + '.zip')
         $temporaryChecksum = "$temporaryArchive.sha256"
         try {
-            $items = @(Get-ChildItem -LiteralPath $destination -Force | Select-Object -ExpandProperty FullName)
-            Compress-Archive -LiteralPath $items -DestinationPath $temporaryArchive
+            Compress-Archive -LiteralPath $destination -DestinationPath $temporaryArchive
             $hash = (Get-FileHash -LiteralPath $temporaryArchive -Algorithm SHA256).Hash.ToLowerInvariant()
             $hashLine = "$hash  " + (Split-Path $archive -Leaf)
             Set-Content -LiteralPath $temporaryChecksum -Value $hashLine -Encoding ascii

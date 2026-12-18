@@ -42,14 +42,20 @@ jobs:
           }
       - name: Build portable archive
         shell: pwsh
-        run: ./scripts/build-cpp.ps1 -ArchiveRoot release -WebView2Sdk $env:WEBVIEW2_SDK_PATH
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $formal = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -eq 'v1.0.1'
+          $version = if ($formal) { '1.0.1' } else { '1.0.1-dev.1' }
+          ./scripts/build-cpp.ps1 -ArchiveRoot release -WebView2Sdk $env:WEBVIEW2_SDK_PATH -FormalRelease:$formal
+          "TTM_BUILD_DIR=build/native-release-$version" >> $env:GITHUB_ENV
+          "TTM_PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
       - name: Check C++ API compatibility
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --build build/native-release-1.0.0 --config Release --target ttm-api-check
+          cmake --build "$env:TTM_BUILD_DIR" --config Release --target ttm-api-check
           if ($LASTEXITCODE -ne 0) { throw 'API driver build failed.' }
-          python scripts/check_cpp_api.py --driver build/native-release-1.0.0/Release/ttm-api-check.exe
+          python scripts/check_cpp_api.py --driver "$env:TTM_BUILD_DIR/Release/ttm-api-check.exe"
           if ($LASTEXITCODE -ne 0) { throw 'API compatibility check failed.' }
       - name: Verify archive and checksum
         shell: pwsh
@@ -58,13 +64,37 @@ jobs:
           $archives = @(Get-ChildItem release -Filter *.zip -File)
           $checksums = @(Get-ChildItem release -Filter *.sha256 -File)
           if ($archives.Count -ne 1 -or $checksums.Count -ne 1) { throw 'Expected one ZIP and one SHA-256 file.' }
-          $expected = (Get-Content -LiteralPath $checksums[0].FullName -Raw).Trim().Split()[0]
+          $archiveName = "ToDoTaskManager-$env:TTM_PACKAGE_VERSION-windows-x64.zip"
+          if ($archives[0].Name -ne $archiveName -or $checksums[0].Name -ne "$archiveName.sha256") {
+            throw 'Unexpected archive or checksum name.'
+          }
+          $checksumParts = (Get-Content -LiteralPath $checksums[0].FullName -Raw).Trim().Split()
+          if ($checksumParts.Count -ne 2 -or $checksumParts[1] -ne $archiveName) { throw 'Unexpected checksum content.' }
+          $expected = $checksumParts[0]
           $actual = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash
           if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $expected) { throw 'Archive SHA-256 mismatch.' }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [System.IO.Compression.ZipFile]::OpenRead($archives[0].FullName)
           try {
-            if (!($zip.Entries | Where-Object { $_.FullName -match '(^|/)ToDoTaskManager\.exe$' })) { throw 'EXE missing from archive.' }
+            $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            if ($names.Count -eq 0 -or @($names | Where-Object { !$_.StartsWith('ToDoTaskManager/') }).Count -gt 0) {
+              throw 'Archive must contain only the ToDoTaskManager directory.'
+            }
+            $required = @(
+              'ToDoTaskManager/ToDoTaskManager.exe',
+              'ToDoTaskManager/web/index.html',
+              'ToDoTaskManager/web/app.js',
+              'ToDoTaskManager/サンプルを見る.cmd',
+              'ToDoTaskManager/LICENSE',
+              'ToDoTaskManager/README.md',
+              'ToDoTaskManager/THIRD_PARTY_NOTICES.md',
+              'ToDoTaskManager/licenses/nlohmann-JSON-LICENSE.txt',
+              'ToDoTaskManager/licenses/WebView2-SDK-LICENSE.txt',
+              'ToDoTaskManager/licenses/WebView2-SDK-NOTICE.txt'
+            )
+            foreach ($name in $required) {
+              if ($names -notcontains $name) { throw "Archive entry missing: $name" }
+            }
           } finally {
             $zip.Dispose()
           }
