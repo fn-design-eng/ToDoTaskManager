@@ -9,18 +9,19 @@ int wmain(int argc, wchar_t** argv) {
     // Keep the driver's newline-delimited protocol in UTF-8 on Windows.
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
-    std::optional<ttm::fs::path> directory, explicitPath;
+    std::optional<ttm::fs::path> directory, explicitPath, legacyDirectory;
     bool demo = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view argument(argv[i]);
         if (argument == L"--demo") demo = true;
         else if (argument == L"--app-dir" && i + 1 < argc) directory = argv[++i];
+        else if (argument == L"--legacy-dir" && i + 1 < argc) legacyDirectory = argv[++i];
         else if (argument == L"--db" && i + 1 < argc) explicitPath = argv[++i];
         else return 2;
     }
     if (!directory || (explicitPath && demo)) return 2;
     try {
-        ttm::Store store(*directory, explicitPath, demo);
+        ttm::Store store(*directory, explicitPath, demo, legacyDirectory);
         std::string line;
         while (std::getline(std::cin, line)) {
             ttm::ApiReply reply{400, {{"error", "リクエストが正しくありません。"}}};

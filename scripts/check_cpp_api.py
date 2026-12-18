@@ -60,9 +60,11 @@ def python_request(store, method, path, body):
 
 
 class Driver:
-    def __init__(self, executable, app_dir, db):
+    def __init__(self, executable, app_dir, db=None, *, legacy_dir=None):
         self.stderr = tempfile.TemporaryFile(mode="w+b")
         command = [str(executable), "--app-dir", str(app_dir)]
+        if legacy_dir is not None:
+            command.extend(("--legacy-dir", str(legacy_dir)))
         if db is not None:
             command.extend(("--db", str(db)))
         self.process = subprocess.Popen(
@@ -165,7 +167,7 @@ class CompatibilityTests(unittest.TestCase):
                 if name == "theme" or (is_event and name == "id"):
                     continue
                 if name == "storage" and isinstance(item, dict):
-                    result[name] = {k: v for k, v in item.items() if k != "path"}
+                    result[name] = {k: v for k, v in item.items() if k not in ("path", "can_copy_to_profile")}
                 elif name == "filename":
                     result[name] = "backup"
                 else:
@@ -344,9 +346,102 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(self.normalize(external.get_state(), 1), self.normalize(states[1], 1))
 
 
+class ProfileMigrationTests(unittest.TestCase):
+    driver_path = None
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="ttm-profile-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve(strict=True)
+        self.legacy = self.root / "旧版"
+        self.profile = self.root / "AppData"
+        self.other_install = self.root / "新しい展開先"
+        for folder in (self.legacy, self.profile, self.other_install):
+            folder.mkdir()
+
+    def state(self, legacy_dir):
+        with closing(Driver(self.driver_path, self.profile, legacy_dir=legacy_dir)) as driver:
+            status, state = driver.request("GET", "/api/state", {})
+        self.assertEqual(status, 200)
+        return state
+
+    def test_portable_database_with_wal_migrates_once_across_installs(self):
+        with closing(Driver(self.driver_path, self.legacy)) as driver:
+            status, state = driver.request("GET", "/api/state", {})
+        self.assertEqual(status, 200)
+        original = Path(state["storage"]["path"])
+        with closing(sqlite3.connect(original)) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("BEGIN")
+            connection.execute("SELECT count(*) FROM tasks").fetchone()
+            with closing(Driver(self.driver_path, self.legacy)) as driver:
+                status, task = driver.request("POST", "/api/tasks", {"title": "移行するタスク"})
+                self.assertEqual(status, 201)
+            self.assertGreater(original.with_name(original.name + "-wal").stat().st_size, 0)
+            migrated = self.state(self.legacy)
+            self.assertFalse(migrated["storage"]["recovery"])
+            self.assertEqual(migrated["storage"]["path"], str(self.profile / "data" / "tasks.sqlite3"))
+            self.assertEqual([row["id"] for row in migrated["tasks"]], [task["id"]])
+        with closing(Driver(self.driver_path, self.profile, legacy_dir=self.other_install)) as driver:
+            status, added = driver.request("POST", "/api/tasks", {"title": "クイック追加と同じ経路"})
+            self.assertEqual(status, 201)
+        self.assertEqual({row["id"] for row in self.state(self.other_install)["tasks"]}, {task["id"], added["id"]})
+        with closing(Driver(self.driver_path, self.legacy)) as driver:
+            _, state = driver.request("GET", "/api/state", {})
+        self.assertEqual([row["id"] for row in state["tasks"]], [task["id"]])
+
+    def test_copy_from_separate_install_keeps_both_databases(self):
+        with closing(Driver(self.driver_path, self.legacy)) as driver:
+            _, legacy_state = driver.request("GET", "/api/state", {})
+            source = Path(legacy_state["storage"]["path"])
+            status, task = driver.request("POST", "/api/tasks", {"title": "旧版のタスク"})
+            self.assertEqual(status, 201)
+        with closing(Driver(self.driver_path, self.profile, legacy_dir=self.other_install)) as driver:
+            _, initial_state = driver.request("GET", "/api/state", {})
+            original_default = Path(initial_state["storage"]["path"])
+            status, _ = driver.request("POST", "/api/storage", {"action": "copy-to-profile", "path": str(source)})
+            self.assertEqual(status, 200)
+        state = self.state(self.other_install)
+        copied = Path(state["storage"]["path"])
+        self.assertEqual(copied.parent, self.profile / "data")
+        self.assertNotEqual(copied, original_default)
+        self.assertEqual([row["id"] for row in state["tasks"]], [task["id"]])
+        self.assertTrue(original_default.is_file())
+        self.assertTrue(source.is_file())
+
+    def test_interrupted_portable_migration_retries_from_saved_source(self):
+        original = self.legacy / "data" / "tasks.sqlite3"
+        with closing(Driver(self.driver_path, self.legacy)) as driver:
+            status, task = driver.request("POST", "/api/tasks", {"title": "再試行するタスク"})
+            self.assertEqual(status, 201)
+        (self.profile / "settings.json").write_text(json.dumps({
+            "storage_path": str(original), "pending_portable_migration": True,
+        }), encoding="utf-8")
+        # Model an earlier attempt that had published a database but not its settings.
+        default = self.profile / "data" / "tasks.sqlite3"
+        default.parent.mkdir()
+        app.initialize_database(default)
+        state = self.state(self.other_install)
+        self.assertFalse(state["storage"]["recovery"])
+        self.assertEqual([row["id"] for row in state["tasks"]], [task["id"]])
+        self.assertNotEqual(Path(state["storage"]["path"]), default)
+        self.assertTrue(default.is_file())
+        self.assertTrue(original.is_file())
+        self.assertNotIn("pending_portable_migration", json.loads((self.profile / "settings.json").read_text(encoding="utf-8")))
+
+    def test_missing_remembered_database_opens_recovery(self):
+        settings = self.legacy / "settings.json"
+        missing = self.legacy / "選択済み.sqlite3"
+        settings.write_text(json.dumps({"storage_path": str(missing)}), encoding="utf-8")
+        state = self.state(self.legacy)
+        self.assertTrue(state["storage"]["recovery"])
+        self.assertFalse((self.profile / "data" / "tasks.sqlite3").exists())
+        self.assertTrue(self.state(self.other_install)["storage"]["recovery"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", type=Path, required=True)
     args, remaining = parser.parse_known_args()
-    CompatibilityTests.driver_path = args.driver.resolve(strict=True)
+    CompatibilityTests.driver_path = ProfileMigrationTests.driver_path = args.driver.resolve(strict=True)
     unittest.main(argv=[sys.argv[0], *remaining])
