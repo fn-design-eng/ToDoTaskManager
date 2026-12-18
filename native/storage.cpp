@@ -123,25 +123,34 @@ Json readSettings(const fs::path& path) {
 void writeSettings(const fs::path& dir, const fs::path& path) {
     fs::create_directories(dir);
     auto settingsPath = dir / "settings.json";
-    auto temp = dir / (".settings.json." + newId() + ".tmp");
     Json settings = Json::object();
     try { if (fs::exists(settingsPath)) { auto s = readSettings(settingsPath); if (s.is_object()) settings = std::move(s); } } catch (...) {}
     settings["storage_path"] = pathUtf8(path);
     settings.erase("theme");
     try {
-        { std::ofstream out(temp, std::ios::binary | std::ios::trunc); out.exceptions(std::ios::badbit | std::ios::failbit); out << settings.dump(2) << '\n'; out.flush(); }
+        writeJsonAtomically(settingsPath, settings);
+    } catch (...) {
+        throw AppError("保存先設定を書き込めません。アプリのフォルダーへのアクセス権を確認してください。",500);
+    }
+}
+}
+
+void writeJsonAtomically(const fs::path& path, const Json& value) {
+    fs::create_directories(path.parent_path());
+    auto temp = path.parent_path() / ("." + path.filename().string() + "." + newId() + ".tmp");
+    try {
+        { std::ofstream out(temp, std::ios::binary | std::ios::trunc); out.exceptions(std::ios::badbit | std::ios::failbit); out << value.dump(2) << '\n'; out.flush(); }
 #ifdef _WIN32
         HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("open settings");
         bool flushed = FlushFileBuffers(file) != 0;
         CloseHandle(file);
         if (!flushed) throw std::runtime_error("flush settings");
-        if (!MoveFileExW(temp.c_str(), settingsPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("replace settings");
+        if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("replace settings");
 #else
-        fs::rename(temp,settingsPath);
+        fs::rename(temp,path);
 #endif
-    } catch (...) { std::error_code ec; fs::remove(temp,ec); throw AppError("保存先設定を書き込めません。アプリのフォルダーへのアクセス権を確認してください。",500); }
-}
+    } catch (...) { std::error_code ec; fs::remove(temp,ec); throw; }
 }
 
 Store::Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo)
