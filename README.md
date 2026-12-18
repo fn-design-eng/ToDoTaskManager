@@ -4,7 +4,7 @@ C++ ベースの Windows x64 版です。起動を高速化し、v0.2.4 の画�
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[公開版 v1.0.0 の Windows x64 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.0/ToDoTaskManager-1.0.0-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
+**[公開版 v1.0.1 の Windows x64 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.1/ToDoTaskManager-1.0.1-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.1/ToDoTaskManager-1.0.1-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
@@ -12,13 +12,13 @@ Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに
 
 [詳細ウィンドウ](docs/screenshots/task-delete-light.png) ／ [詳細ウィンドウ・ダーク](docs/screenshots/task-delete-dark.png)
 
-## 1.0.1-dev.3 の変更
+## v1.0.1 の変更
 
 - メイン画面とタスク詳細のタイトルバーが Windows のアプリ配色に追従します。
 - メイン画面のタイトルバーを右クリックするか、`Alt+Space` を押して「常に前面に表示」を切り替えられます。オン・オフは切り替えると保存され、次回の起動時に復元されます。初回はオフです。
 - 常駐とクイック追加を利用できます。メイン画面のタイトルバーを右クリックして設定します。
 - 標準のデータと設定は Windows ユーザーごとに保存します。
-- 開発版の ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。
+- 配布 ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。
 
 ## 起動
 
@@ -71,10 +71,10 @@ C++ 移行時の計測と検証は [開発版の検証記録](docs/CPP_DEV.md) �
 Visual Studio 2022 の C++ ビルドツール、Windows SDK、CMake 3.24 以上と Microsoft.Web.WebView2 NuGet パッケージ 1.0.3650.58 を使用します。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot release
+powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot release -FormalRelease
 ```
 
-現在の既定ビルドは `1.0.1-dev.3` です。配布 ZIP と SHA-256 は `release/` に出力します。詳しくは [公開手順](docs/RELEASE.md) を参照してください。
+このコマンドは正式版 `1.0.1` をビルドします。配布 ZIP と SHA-256 は `release/` に出力します。詳しくは [公開手順](docs/RELEASE.md) を参照してください。
 
 ## ソースコードとライセンス
 
