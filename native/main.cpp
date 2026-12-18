@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -133,6 +134,7 @@ struct Window : std::enable_shared_from_this<Window> {
     void setupBrowser(ICoreWebView2Controller* instance);
     void navigate();
     void resizeBrowser();
+    void showBrowser();
     void fit(int width, int height);
     void message(ICoreWebView2WebMessageReceivedEventArgs* args);
     void resource(ICoreWebView2WebResourceRequestedEventArgs* args);
@@ -544,6 +546,11 @@ void Window::closeDetail(std::wstring_view comment, std::wstring_view deleted) {
     app.detail.reset();
 }
 
+void Window::showBrowser() {
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    if (controller) controller->put_IsVisible(TRUE);
+}
+
 void Window::message(ICoreWebView2WebMessageReceivedEventArgs* args) {
     wchar_t* raw = nullptr;
     args->get_Source(&raw);
@@ -565,13 +572,13 @@ void Window::message(ICoreWebView2WebMessageReceivedEventArgs* args) {
     } else if (!detail() && action == L"fitInitialHeight") {
         if (!fitted) fit(0, dimension(payload));
         fitted = ready = true;
-        ShowWindow(hwnd, SW_SHOWNORMAL);
+        showBrowser();
         post(id);
     } else if (action == L"loadFailed" || (detail() && action == L"fitDetailHeight")) {
         loadFailed = action == L"loadFailed";
         if (!loadFailed) fit(0, dimension(payload));
         ready = true;
-        ShowWindow(hwnd, SW_SHOWNORMAL);
+        showBrowser();
         post(id);
     } else if (!detail() && action == L"openTaskDetail") {
         const auto [taskId, scope] = splitLine(payload);
@@ -736,8 +743,8 @@ int run(HINSTANCE instance) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+    if (FAILED(OleInitialize(nullptr))) return 1;
     const int result = run(instance);
-    CoUninitialize();
+    OleUninitialize();
     return result;
 }
