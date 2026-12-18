@@ -77,6 +77,17 @@ std::string nowIso();
 std::string newId();
 std::string systemTheme();
 void writeJsonAtomically(const fs::path& path, const Json& value);
+fs::path profileDirectory(std::optional<fs::path> legacyDirectory = std::nullopt);
+
+class ProfileLock {
+public:
+    explicit ProfileLock(const fs::path& directory);
+    ~ProfileLock();
+    ProfileLock(const ProfileLock&) = delete;
+    ProfileLock& operator=(const ProfileLock&) = delete;
+private:
+    void* handle_ = nullptr;
+};
 std::string normalizeLinkTarget(std::string target);
 void validateLinkTarget(std::string_view kind, std::string_view target, bool checkExists);
 
@@ -94,7 +105,8 @@ struct Undo {
 
 class Store {
 public:
-    Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo);
+    Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo,
+          std::optional<fs::path> legacyDirectory = std::nullopt);
 
     Json state();
     Json exportData();
@@ -125,6 +137,7 @@ private:
     fs::path directory_;
     fs::path path_;
     bool demo_;
+    bool profile_;
     std::optional<std::string> recovery_;
     std::map<std::string, Undo> undo_;
 };

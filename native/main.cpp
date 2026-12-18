@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "api_worker.hpp"
+#include "quick_add.hpp"
 #include "resource.h"
 #include "version.hpp"
 
@@ -34,6 +35,17 @@ constexpr UINT_PTR startupTimer = 1;
 
 constexpr UINT_PTR requestTimer = 2;
 constexpr UINT alwaysOnTopCommand = 0x1F00;
+constexpr UINT residentCommand = 0x1F10;
+constexpr UINT startupCommand = 0x1F20;
+constexpr UINT quickAddCommand = 0x1F30;
+constexpr UINT hotkeyCommand = 0x1F40;
+constexpr UINT trayMessage = WM_APP + 2;
+constexpr UINT activateMessage = WM_APP + 3;
+constexpr int quickHotkey = 1;
+constexpr UINT trayQuick = 101, trayShow = 102, trayQuit = 103;
+constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t runValue[] = L"ToDoTaskManager";
+constexpr wchar_t instanceProperty[] = L"ToDoTaskManagerNormalInstance";
 constexpr std::wstring_view localOrigin = L"https://app.todo-task-manager.invalid";
 constexpr std::wstring_view localRoot = L"https://app.todo-task-manager.invalid/";
 
@@ -159,31 +171,77 @@ struct Window : std::enable_shared_from_this<Window> {
 struct App {
     HINSTANCE instance;
     const fs::path directory;
+    const fs::path profile;
     const bool demo;
+    const bool normal;
+    const bool startupLaunch;
     ttm::ApiWorker api;
+    std::unique_ptr<ttm::QuickAdd> quick;
+    ttm::Json preferences = ttm::Json::object();
+    bool resident = false;
+    bool trayAdded = false;
+    bool hotkeyAdded = false;
+    bool quitting = false;
+    bool startupEnabled = false;
+    bool shiftedHotkey = false;
+    bool showOnReady = true;
+    UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     ComPtr<ICoreWebView2Environment> environment;
     std::shared_ptr<Window> main, detail;
     std::unordered_map<std::wstring, std::wstring> drafts;
     ULONGLONG deadline = 0;
 
-    App(HINSTANCE instance, fs::path directory, std::optional<fs::path> explicitPath, bool demo)
-        : instance(instance), directory(std::move(directory)), demo(demo), api(this->directory, std::move(explicitPath), demo) {}
+    App(HINSTANCE instance, fs::path directory, fs::path profile, std::optional<fs::path> explicitPath,
+        bool demo, bool normal, bool startupLaunch)
+        : instance(instance), directory(std::move(directory)), profile(std::move(profile)), demo(demo),
+          normal(normal), startupLaunch(startupLaunch),
+          api(this->profile, std::move(explicitPath), demo, normal ? std::optional<fs::path>(this->directory) : std::nullopt) {
+        if (!normal) return;
+        try {
+            std::ifstream input(this->profile / L"window-settings.json", std::ios::binary);
+            if (input) {
+                auto value = ttm::Json::parse(input);
+                if (value.is_object()) preferences = std::move(value);
+            }
+        } catch (...) {}
+        resident = preferences.contains("resident") && preferences["resident"] == true;
+        shiftedHotkey = preferences.contains("shifted_hotkey") && preferences["shifted_hotkey"] == true;
+        showOnReady = !startupLaunch;
+    }
 
     bool readAlwaysOnTop() const {
-        if (demo) return false;
-        try {
-            std::ifstream input(directory / L"window-settings.json", std::ios::binary);
-            if (!input) return false;
-            const auto settings = ttm::Json::parse(input);
-            return settings.is_object() && settings.contains("always_on_top") && settings["always_on_top"].is_boolean()
-                && settings["always_on_top"].get<bool>();
-        } catch (...) { return false; }
+        return normal && preferences.contains("always_on_top") &&
+            preferences["always_on_top"].is_boolean() && preferences["always_on_top"].get<bool>();
     }
 
-    void saveAlwaysOnTop(bool enabled) const {
-        if (!demo) ttm::writeJsonAtomically(directory / L"window-settings.json", {{"always_on_top", enabled}});
+    void savePreference(const char* key, bool enabled) {
+        if (!normal) return;
+        auto updated = preferences;
+        updated[key] = enabled;
+        ttm::writeJsonAtomically(profile / L"window-settings.json", updated);
+        preferences = std::move(updated);
     }
 
+    void saveAlwaysOnTop(bool enabled) {
+        savePreference("always_on_top", enabled);
+    }
+
+    void initializeResident();
+    void setResident(bool enabled);
+    void toggleStartup();
+    void refreshMenu();
+    void showMain();
+    void showTrayMenu();
+    void requestQuit();
+    void removeResident();
+    bool addTray();
+    void registerHotkey();
+    void toggleHotkey();
+    void initializeQuick();
+    std::wstring startupLaunchCommand() const;
+    bool readStartup(std::wstring* command = nullptr) const;
+    bool writeStartup(bool enabled);
+    void error(const wchar_t* message) const;
     void pollStartup();
     void openDetail(std::wstring id, std::wstring scope);
     void fail(const wchar_t* error) const {
@@ -262,8 +320,16 @@ void Window::updateTitleTheme(HWND target) {
 void Window::addAlwaysOnTopMenu() {
     const auto menu = GetSystemMenu(hwnd, FALSE);
     if (!menu) return;
-    if (AppendMenuW(menu, MF_SEPARATOR, 0, nullptr))
+    if (AppendMenuW(menu, MF_SEPARATOR, 0, nullptr)) {
         AppendMenuW(menu, MF_STRING | MF_UNCHECKED, alwaysOnTopCommand, L"常に前面に表示");
+        if (app.normal) {
+            AppendMenuW(menu, MF_STRING, quickAddCommand, L"クイック追加");
+            AppendMenuW(menu, MF_STRING, residentCommand, L"通知領域に常駐");
+            AppendMenuW(menu, MF_STRING, startupCommand, L"Windows ログオン時に起動");
+            AppendMenuW(menu, MF_STRING, hotkeyCommand, L"追加キーを Ctrl+Alt+N / Ctrl+Alt+Shift+N に切り替え");
+            app.refreshMenu();
+        }
+    }
 }
 
 void Window::updateAlwaysOnTopMenu() {
@@ -289,6 +355,225 @@ void Window::toggleAlwaysOnTop() {
                     L"ToDoTaskManager", MB_OK | MB_ICONERROR);
     }
     updateAlwaysOnTopMenu();
+}
+
+void App::error(const wchar_t* message) const {
+    MessageBoxW(main ? main->hwnd : nullptr, message, L"ToDoTaskManager", MB_OK | MB_ICONWARNING);
+}
+
+std::wstring App::startupLaunchCommand() const {
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(), DWORD(executable.size()));
+    if (!length || length == executable.size()) return {};
+    executable.resize(length);
+    return L"\"" + executable + L"\" --startup";
+}
+
+bool App::readStartup(std::wstring* command) const {
+    wchar_t value[32768]{};
+    DWORD bytes = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, runKey, runValue, RRF_RT_REG_SZ, nullptr, value, &bytes) != ERROR_SUCCESS)
+        return false;
+    if (command) *command = value;
+    return value[0] != L'\0';
+}
+
+bool App::writeStartup(bool enabled) {
+    if (!normal) return false;
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        error(L"Windows ログオン時の起動設定を変更できませんでした。");
+        return false;
+    }
+    LONG result;
+    if (enabled) {
+        const auto command = startupLaunchCommand();
+        if (command.empty() || command.size() > 260) {
+            RegCloseKey(key);
+            error(L"実行ファイルのパスが長いため、Windows ログオン時の起動を登録できません。");
+            return false;
+        }
+        result = RegSetValueExW(key, runValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                                DWORD((command.size() + 1) * sizeof(wchar_t)));
+    } else {
+        result = RegDeleteValueW(key, runValue);
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS) {
+        error(L"Windows ログオン時の起動設定を変更できませんでした。");
+        return false;
+    }
+    startupEnabled = enabled;
+    return true;
+}
+
+void App::refreshMenu() {
+    if (!main || !main->hwnd) return;
+    const auto menu = GetSystemMenu(main->hwnd, FALSE);
+    if (!menu) return;
+    CheckMenuItem(menu, residentCommand, MF_BYCOMMAND | (resident ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(menu, startupCommand, MF_BYCOMMAND | (startupEnabled ? MF_CHECKED : MF_UNCHECKED));
+    ModifyMenuW(menu, hotkeyCommand, MF_BYCOMMAND | MF_STRING, hotkeyCommand,
+        shiftedHotkey ? L"追加キーを Ctrl+Alt+N に変更" : L"追加キーを Ctrl+Alt+Shift+N に変更");
+    if (!resident) EnableMenuItem(menu, hotkeyCommand, MF_BYCOMMAND | MF_GRAYED);
+    else EnableMenuItem(menu, hotkeyCommand, MF_BYCOMMAND | MF_ENABLED);
+}
+
+bool App::addTray() {
+    NOTIFYICONDATAW icon{sizeof(icon)};
+    icon.hWnd = main->hwnd;
+    icon.uID = 1;
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    icon.uCallbackMessage = trayMessage;
+    icon.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP));
+    wcscpy_s(icon.szTip, L"ToDoTaskManager");
+    trayAdded = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+    return trayAdded;
+}
+
+void App::registerHotkey() {
+    if (hotkeyAdded) UnregisterHotKey(main->hwnd, quickHotkey);
+    hotkeyAdded = false;
+    if (!resident) return;
+    hotkeyAdded = RegisterHotKey(main->hwnd, quickHotkey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT |
+                                (shiftedHotkey ? MOD_SHIFT : 0), 'N') != FALSE;
+    if (!hotkeyAdded)
+        error(L"クイック追加キーを登録できませんでした。通知領域のメニューから追加できます。");
+}
+
+void App::removeResident() {
+    if (hotkeyAdded && main && main->hwnd) UnregisterHotKey(main->hwnd, quickHotkey);
+    hotkeyAdded = false;
+    if (trayAdded && main && main->hwnd) {
+        NOTIFYICONDATAW icon{sizeof(icon)};
+        icon.hWnd = main->hwnd;
+        icon.uID = 1;
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+    }
+    trayAdded = false;
+}
+
+void App::initializeResident() {
+    if (!normal) return;
+    startupEnabled = readStartup();
+    // Refresh only this application's previously registered command after moving the EXE.
+    if (startupEnabled && !startupLaunch) {
+        std::wstring oldCommand;
+        readStartup(&oldCommand);
+        const auto current = startupLaunchCommand();
+        constexpr std::wstring_view suffix = L"\" --startup";
+        if (oldCommand != current && oldCommand.starts_with(L"\"") && oldCommand.ends_with(suffix)) {
+            const auto oldPath = oldCommand.substr(1, oldCommand.size() - suffix.size() - 1);
+            if (fs::path(oldPath).filename() == L"ToDoTaskManager.exe") writeStartup(true);
+        }
+    }
+    if (resident) {
+        if (addTray()) registerHotkey();
+        else {
+            resident = false;
+            showOnReady = true;
+            error(L"通知領域にアイコンを追加できませんでした。");
+        }
+    }
+    refreshMenu();
+}
+
+void App::setResident(bool enabled) {
+    if (!normal || enabled == resident) return;
+    if (enabled && !addTray()) {
+        error(L"通知領域にアイコンを追加できませんでした。");
+        return;
+    }
+    if (!enabled && startupEnabled && !writeStartup(false)) return;
+    try {
+        savePreference("resident", enabled);
+    } catch (...) {
+        if (enabled) removeResident();
+        error(L"常駐設定を保存できませんでした。");
+        return;
+    }
+    resident = enabled;
+    if (enabled) registerHotkey();
+    else {
+        removeResident();
+        showMain();
+    }
+    refreshMenu();
+}
+
+void App::toggleStartup() {
+    if (!normal) return;
+    const bool wasResident = resident;
+    if (!startupEnabled && !resident) setResident(true);
+    if (!startupEnabled && !resident) return;
+    if (!writeStartup(!startupEnabled) && !wasResident) setResident(false);
+    refreshMenu();
+}
+
+void App::toggleHotkey() {
+    if (!resident) return;
+    try {
+        savePreference("shifted_hotkey", !shiftedHotkey);
+        shiftedHotkey = !shiftedHotkey;
+        registerHotkey();
+        refreshMenu();
+    } catch (...) {
+        error(L"追加キーの設定を保存できませんでした。");
+    }
+}
+
+void App::showMain() {
+    quitting = false;
+    showOnReady = true;
+    if (!main || !main->hwnd) return;
+    if (IsIconic(main->hwnd)) ShowWindow(main->hwnd, SW_RESTORE);
+    else ShowWindow(main->hwnd, SW_SHOW);
+    SetForegroundWindow(detail && detail->hwnd ? detail->hwnd : main->hwnd);
+}
+
+void App::showTrayMenu() {
+    if (!main || !main->hwnd) return;
+    POINT point{};
+    GetCursorPos(&point);
+    const auto menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, trayQuick, L"クイック追加");
+    AppendMenuW(menu, MF_STRING, trayShow, L"本体を表示");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, trayQuit, L"終了");
+    SetForegroundWindow(main->hwnd);
+    const auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                         point.x, point.y, 0, main->hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(main->hwnd, WM_NULL, 0, 0);
+    if (command == trayQuick && quick) quick->show();
+    if (command == trayShow) showMain();
+    if (command == trayQuit) requestQuit();
+}
+
+void App::requestQuit() {
+    if (!main || !main->hwnd) return;
+    quitting = true;
+    if (detail && detail->hwnd) {
+        SendMessageW(detail->hwnd, WM_CLOSE, 0, 0);
+        return;
+    }
+    if (quick) quick->close();
+    DestroyWindow(main->hwnd);
+}
+
+void App::initializeQuick() {
+    if (!normal) return;
+    quick = std::make_unique<ttm::QuickAdd>(instance,
+        [this](std::wstring title) {
+            const ttm::Json body = {{"title", ttm::utf8(title)}};
+            return api.submit("POST", "/api/tasks", body.dump());
+        },
+        [this] {
+            if (main && main->hwnd) main->post(L"quickTaskAdded");
+        },
+        [this] { showMain(); });
 }
 
 void Window::createBrowser() {
@@ -622,10 +907,11 @@ void Window::closeDetail(std::wstring_view comment, std::wstring_view deleted) {
         app.main->post(L"detailClosed", deleted);
     }
     app.detail.reset();
+    if (app.quitting) app.requestQuit();
 }
 
 void Window::showBrowser() {
-    ShowWindow(hwnd, SW_SHOWNORMAL);
+    if (detail() || app.showOnReady) ShowWindow(hwnd, SW_SHOWNORMAL);
     if (controller) controller->put_IsVisible(TRUE);
 }
 
@@ -700,7 +986,25 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
     }
     const auto window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!window) return DefWindowProcW(hwnd, message, wparam, lparam);
+    if (!window->detail() && window->app.taskbarCreated && message == window->app.taskbarCreated && window->app.resident) {
+        window->app.trayAdded = false;
+        if (!window->app.addTray()) {
+            window->app.showMain();
+            window->app.error(L"通知領域にアイコンを再登録できませんでした。");
+        }
+        return 0;
+    }
     switch (message) {
+    case activateMessage:
+        if (!window->detail()) window->app.showMain();
+        return 0;
+    case trayMessage:
+        if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) window->app.showTrayMenu();
+        else if (lparam == WM_LBUTTONDBLCLK) window->app.showMain();
+        return 0;
+    case WM_HOTKEY:
+        if (wparam == quickHotkey && window->app.quick) window->app.quick->show();
+        return 0;
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         window->updateTitleTheme(hwnd);
@@ -710,9 +1014,16 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
             window->updateAlwaysOnTopMenu();
         break;
     case WM_SYSCOMMAND:
-        if (!window->detail() && (wparam & 0xFFF0) == alwaysOnTopCommand) {
-            window->toggleAlwaysOnTop();
-            return 0;
+        if (!window->detail()) {
+            switch (wparam & 0xFFF0) {
+            case alwaysOnTopCommand: window->toggleAlwaysOnTop(); return 0;
+            case quickAddCommand:
+                if (window->app.quick) window->app.quick->show();
+                return 0;
+            case residentCommand: window->app.setResident(!window->app.resident); return 0;
+            case startupCommand: window->app.toggleStartup(); return 0;
+            case hotkeyCommand: window->app.toggleHotkey(); return 0;
+            }
         }
         break;
     case WM_SIZE:
@@ -743,8 +1054,16 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
             else window->closeDetail({});
             return 0;
         }
+        if (!window->detail() && window->app.resident && window->app.trayAdded && !window->app.quitting) {
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
+        }
         break;
     case WM_DESTROY:
+        if (!window->detail()) {
+            window->app.removeResident();
+            RemovePropW(hwnd, instanceProperty);
+        }
         KillTimer(hwnd, requestTimer);
         for (auto& request : window->requests) request.deferral->Complete();
         window->requests.clear();
@@ -777,24 +1096,60 @@ int run(HINSTANCE instance) {
     if (!args) return 1;
     std::optional<fs::path> explicitPath;
     bool demo = false;
+    bool startup = false;
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view argument(args.get()[i]);
         if (argument == L"--demo") demo = true;
+        else if (argument == L"--startup") startup = true;
         else if (argument == L"--db" && i + 1 < argc) explicitPath = args.get()[++i];
         else {
             MessageBoxW(nullptr, L"起動オプションは --demo または --db <SQLite ファイル> です。", L"ToDoTaskManager", MB_OK);
             return 2;
         }
     }
-    if (demo && explicitPath) {
-        MessageBoxW(nullptr, L"--demo と --db は同時に指定できません。", L"ToDoTaskManager", MB_OK);
+    if ((demo && explicitPath) || (startup && (demo || explicitPath))) {
+        MessageBoxW(nullptr, L"--demo、--db、--startup は同時に指定できません。", L"ToDoTaskManager", MB_OK);
         return 2;
     }
     std::wstring executable(32768, L'\0');
     const auto length = GetModuleFileNameW(nullptr, executable.data(), DWORD(executable.size()));
     if (!length || length == executable.size()) return 1;
     executable.resize(length);
-    App app(instance, fs::path(executable).parent_path(), std::move(explicitPath), demo);
+    const bool normal = !demo && !explicitPath;
+    const fs::path directory = fs::path(executable).parent_path();
+    const std::unique_ptr<void, decltype(&CloseHandle)> instanceMutex(
+        normal ? CreateMutexW(nullptr, FALSE, L"Local\\ToDoTaskManager.Normal.Instance") : nullptr, &CloseHandle);
+    if (normal && !instanceMutex) {
+        MessageBoxW(nullptr, L"アプリの起動状態を確認できませんでした。", L"ToDoTaskManager", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    if (normal && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (startup) return 0;
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            HWND candidate = nullptr;
+            while ((candidate = FindWindowExW(nullptr, candidate, windowClass, nullptr))) {
+                if (GetPropW(candidate, instanceProperty)) {
+                    DWORD process = 0;
+                    GetWindowThreadProcessId(candidate, &process);
+                    AllowSetForegroundWindow(process);
+                    if (PostMessageW(candidate, activateMessage, 0, 0)) return 0;
+                }
+            }
+            Sleep(100);
+        }
+        MessageBoxW(nullptr, L"起動中の ToDoTaskManager を表示できませんでした。", L"ToDoTaskManager", MB_OK | MB_ICONWARNING);
+        return 1;
+    }
+    fs::path profileDirectory = directory;
+    if (normal) {
+        try { profileDirectory = ttm::profileDirectory(directory); }
+        catch (...) {
+            MessageBoxW(nullptr, L"ユーザーの保存フォルダーを開けませんでした。", L"ToDoTaskManager", MB_OK | MB_ICONERROR);
+            return 1;
+        }
+    }
+    App app(instance, directory, profileDirectory, std::move(explicitPath), demo, normal, startup);
+    if (startup && (!app.resident || !app.readStartup())) return 0;
     WNDCLASSEXW descriptor{};
     descriptor.cbSize = sizeof(descriptor);
     descriptor.hInstance = instance;
@@ -806,9 +1161,15 @@ int run(HINSTANCE instance) {
     if (!RegisterClassExW(&descriptor)) return 1;
     app.main = std::make_shared<Window>(app);
     if (!app.main->create(nullptr)) return 1;
+    if (normal && !SetPropW(app.main->hwnd, instanceProperty, reinterpret_cast<HANDLE>(1))) {
+        DestroyWindow(app.main->hwnd);
+        return 1;
+    }
+    app.initializeQuick();
+    app.initializeResident();
     app.deadline = GetTickCount64() + 20000;
     SetTimer(app.main->hwnd, startupTimer, 100, nullptr);
-    const auto profile = app.directory / L"webview-data";
+    const auto profile = app.profile / L"webview-data";
     const auto created = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [&app](HRESULT error, ICoreWebView2Environment* environment) -> HRESULT {
@@ -827,6 +1188,7 @@ int run(HINSTANCE instance) {
     }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (app.quick && app.quick->preTranslate(message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }

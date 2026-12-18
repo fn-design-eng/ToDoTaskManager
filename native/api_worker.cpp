@@ -13,8 +13,10 @@ bool openInShell(std::string_view target) {
 }
 } // namespace
 
-ApiWorker::ApiWorker(fs::path appDirectory, std::optional<fs::path> explicitPath, bool demo)
-    : worker_(&ApiWorker::run, this, std::move(appDirectory), std::move(explicitPath), demo) {}
+ApiWorker::ApiWorker(fs::path appDirectory, std::optional<fs::path> explicitPath, bool demo,
+                     std::optional<fs::path> legacyDirectory)
+    : worker_(&ApiWorker::run, this, std::move(appDirectory), std::move(explicitPath), demo,
+              std::move(legacyDirectory)) {}
 
 ApiWorker::~ApiWorker() {
     {
@@ -46,10 +48,11 @@ std::future<ApiReply> ApiWorker::submit(std::string method, std::string path, st
     return result;
 }
 
-void ApiWorker::run(const fs::path& directory, const std::optional<fs::path>& explicitPath, bool demo) {
+void ApiWorker::run(const fs::path& directory, const std::optional<fs::path>& explicitPath, bool demo,
+                    const std::optional<fs::path>& legacyDirectory) {
     const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     std::optional<Store> store;
-    try { store.emplace(directory, explicitPath, demo); } catch (const std::exception&) {}
+    try { store.emplace(directory, explicitPath, demo, legacyDirectory); } catch (const std::exception&) {}
     for (;;) {
         std::packaged_task<ApiReply(Store*)> request;
         {

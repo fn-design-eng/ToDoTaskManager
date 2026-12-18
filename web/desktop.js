@@ -50,6 +50,7 @@ if (window.chrome?.webview) {
     }),
     closeRequested: event('closeRequested'),
     detailClosed: event('detailClosed'),
+    quickTaskAdded: event('quickTaskAdded'),
     dropFiles(files) {
       if (!host.postMessageWithAdditionalObjects) return false;
       host.postMessageWithAdditionalObjects('\ndropFiles\n', files);

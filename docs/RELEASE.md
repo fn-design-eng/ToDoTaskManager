@@ -11,7 +11,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot rele
 ```
 
 - `dist/<バージョン>/ToDoTaskManager/` に EXE、`web/`、起動案内とライセンスを配置します。
-- `release/ToDoTaskManager-<バージョン>-windows-x64.zip` と同名の `.zip.sha256` を作成します。ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。`data/` や `settings.json`、`window-settings.json` は利用時に作成されます。
+- `release/ToDoTaskManager-<バージョン>-windows-x64.zip` と同名の `.zip.sha256` を作成します。ZIP を展開すると `ToDoTaskManager` フォルダーが作られます。通常起動のデータと設定は Windows ユーザーの AppData に作成されます。
 - 正式版のコミットと EXE の版を確認し、ZIP の整合性、同梱ファイル、SHA-256 を検証します。旧 SQLite・JSON の互換性は `scripts/check_cpp_api.py` で確認します。
 - 正式版のコミットに対応するタグを push し、GitHub Release の下書きに ZIP と SHA-256 を添付します。公開後は未認証で両方をダウンロードし、公開前のハッシュと照合します。
 - WebView2 Runtime は利用者の Windows 側のものを使います。配布内容と条文は [C++ 版の第三者ライセンス](../THIRD_PARTY_NOTICES_CXX.md) に記載します。Python 版の対応ソースと既存 ZIP は各旧版の Release に保存します。
@@ -44,7 +44,7 @@ v0.2.4は、完成済みのZIPと対応するソースコミット `925dfb6bd854
 
 ## 利用者データの更新
 
-新しい版を別フォルダーに展開した場合は、新しい版の保存先設定から旧版で使用していたSQLiteファイルを開きます。アプリフォルダー内にデータを置いている場合、`data/` も保管してください。利用者のデータを新しい配布ZIPで上書きしないでください。
+AppData に保存する C++ 版は、同じ Windows ユーザーなら新しい配布 ZIP を別フォルダーに展開しても同じデータと設定を開きます。従来のアプリフォルダーに保存したデータは [起動と旧版からの引き継ぎ](PORTABLE.md) に沿って移行します。
 
 初期版は個人の単一PC利用向けです。GitHub公開前の最終確認では、対象のWindows環境で実際のファイル・フォルダー・URLを開く操作も確認してください。
 

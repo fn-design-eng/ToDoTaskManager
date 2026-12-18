@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -20,6 +21,7 @@
 namespace ttm {
 namespace {
 bool createExclusive(const fs::path& path);
+void copyDatabase(const fs::path& source, const fs::path& target);
 constexpr char schema[] = R"SQL(
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -127,6 +129,7 @@ void writeSettings(const fs::path& dir, const fs::path& path) {
     try { if (fs::exists(settingsPath)) { auto s = readSettings(settingsPath); if (s.is_object()) settings = std::move(s); } } catch (...) {}
     settings["storage_path"] = pathUtf8(path);
     settings.erase("theme");
+    settings.erase("pending_portable_migration");
     try {
         writeJsonAtomically(settingsPath, settings);
     } catch (...) {
@@ -153,12 +156,46 @@ void writeJsonAtomically(const fs::path& path, const Json& value) {
     } catch (...) { std::error_code ec; fs::remove(temp,ec); throw; }
 }
 
-Store::Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo)
-    : directory_(fs::absolute(directory).lexically_normal()), demo_(demo) {
+Store::Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo,
+             std::optional<fs::path> legacyDirectory)
+    : directory_(fs::absolute(directory).lexically_normal()), demo_(demo),
+      profile_(legacyDirectory.has_value() && !demo && !explicitPath) {
     const auto defaultPath = directory_ / "data" / "tasks.sqlite3";
     path_ = demo_ ? directory_ / "data" / "demo.sqlite3" : explicitPath ? fs::absolute(*explicitPath).lexically_normal() : defaultPath;
     bool savedPath = false;
     try {
+        std::unique_ptr<ProfileLock> profileLock;
+        if (legacyDirectory && !demo_ && !explicitPath) {
+            profileLock = std::make_unique<ProfileLock>(directory_);
+            if (!fs::exists(directory_ / L"settings.json") && !fs::exists(defaultPath)) {
+                const auto legacy = fs::absolute(*legacyDirectory).lexically_normal();
+                const auto oldDefault = legacy / L"data" / L"tasks.sqlite3";
+                const auto oldSettings = legacy / L"settings.json";
+                if (fs::exists(oldSettings) || fs::exists(oldDefault)) {
+                    Json settings = Json::object();
+                    if (fs::exists(oldSettings)) {
+                        try { settings = readSettings(oldSettings); }
+                        catch (...) { settings = Json::object(); }
+                        if (!settings.is_object() || !settings.contains("storage_path") ||
+                            !settings["storage_path"].is_string() || settings["storage_path"].get<std::string>().empty()) {
+                            writeJsonAtomically(directory_ / L"settings.json", Json::object());
+                            recovery_ = "保存先設定を読み取れません。設定画面からデータベースを選択してください。";
+                            return;
+                        }
+                    }
+                    auto source = fs::exists(oldSettings)
+                        ? fs::absolute(pathFromUtf8(settings["storage_path"].get<std::string>())).lexically_normal()
+                        : oldDefault;
+                    const auto sourceName = source.native();
+                    const auto defaultName = oldDefault.native();
+                    const bool portableDefault = CompareStringOrdinal(sourceName.c_str(), -1, defaultName.c_str(), -1, TRUE) == CSTR_EQUAL;
+                    // Remember the source before attempting migration so a failed copy can be recovered.
+                    settings["storage_path"] = pathUtf8(source);
+                    if (portableDefault) settings["pending_portable_migration"] = true;
+                    writeJsonAtomically(directory_ / L"settings.json", settings);
+                }
+            }
+        }
         if (!demo_ && !explicitPath) {
             auto settingsPath = directory_ / "settings.json";
             if (fs::exists(settingsPath)) {
@@ -171,6 +208,24 @@ Store::Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo
                     }
                     path_ = fs::absolute(pathFromUtf8(settings["storage_path"].get<std::string>())).lexically_normal();
                     savedPath = true;
+                    if (profile_ && settings.contains("pending_portable_migration") &&
+                        settings["pending_portable_migration"] == true) {
+                        validateDb(path_);
+                        // A previous attempt may have published a snapshot before updating settings.
+                        // Never adopt that file without knowing its origin.
+                        const auto target = fs::exists(defaultPath)
+                            ? directory_ / L"data" / (L"tasks_" + widen(newId()) + L".sqlite3")
+                            : defaultPath;
+                        copyDatabase(path_, target);
+                        settings["storage_path"] = pathUtf8(target);
+                        settings.erase("pending_portable_migration");
+                        writeJsonAtomically(settingsPath, settings);
+                        path_ = target;
+                    }
+                } catch (const AppError& error) {
+                    recovery_ = std::string("保存先を移行できませんでした。元のファイルは保持されています。 ") +
+                        error.what() + " 設定画面からデータベースを選択してください。";
+                    return;
                 } catch (...) {
                     recovery_ = "保存先設定ファイルを読み取れません。設定画面からデータベースを選択してください。";
                     return;
@@ -220,7 +275,7 @@ Json Store::state() {
         tx.commit();
     }
     return {{"projects",projects},{"tasks",tasks},{"comments",comments},{"links",links},{"events",events},
-            {"ui_settings",ui},{"demo",demo_},{"storage",{{"path",pathUtf8(path_)},{"recovery",recovery_.has_value()}}},
+            {"ui_settings",ui},{"demo",demo_},{"storage",{{"path",pathUtf8(path_)},{"recovery",recovery_.has_value()},{"can_copy_to_profile",profile_}}},
             {"startup_error",recovery_ ? Json(*recovery_) : Json(nullptr)},{"theme",systemTheme()}};
 }
 
@@ -277,20 +332,67 @@ bool createExclusive(const fs::path& path) {
     return false;
 #endif
 }
+
+void copyDatabase(const fs::path& sourcePath, const fs::path& target) {
+    fs::create_directories(target.parent_path());
+    const auto temporary = target.parent_path() / (L".migration-" + widen(newId()) + L".tmp");
+    if (!createExclusive(temporary)) throw AppError("移行用ファイルを作成できません。", 500);
+    try {
+        {
+            Db source(sourcePath, SQLITE_OPEN_READONLY);
+            Db destination(temporary, SQLITE_OPEN_READWRITE);
+            auto* backup = sqlite3_backup_init(destination.native(), "main", source.native(), "main");
+            if (!backup) throw std::runtime_error("backup init");
+            int result = SQLITE_OK;
+            int retries = 0;
+            do {
+                result = sqlite3_backup_step(backup, 256);
+                if (result == SQLITE_BUSY || result == SQLITE_LOCKED) {
+                    if (++retries >= 100) break;
+                    Sleep(50);
+                }
+            } while (result == SQLITE_OK || result == SQLITE_BUSY || result == SQLITE_LOCKED);
+            const int finished = sqlite3_backup_finish(backup);
+            if (result != SQLITE_DONE || finished != SQLITE_OK) throw std::runtime_error("backup step");
+        }
+        validateDb(temporary);
+        HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("open migration");
+        const bool flushed = FlushFileBuffers(file) != 0;
+        CloseHandle(file);
+        if (!flushed || !MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("publish migration");
+    } catch (...) {
+        std::error_code error;
+        fs::remove(temporary, error);
+        throw AppError("データベースをアプリ用フォルダーへコピーできませんでした。元のファイルは保持されています。", 500);
+    }
+}
 }
 
 Json Store::switchStorage(const Json& body) {
     if (demo_) throw AppError("デモ用データベースの保存先は変更できません。",409);
     auto action = get(body,"action");
-    if (!action.is_string() || (action != "open" && action != "create"))
-        throw AppError("操作はopenまたはcreateで指定してください。");
+    if (!action.is_string() || (action != "open" && action != "create" && action != "copy-to-profile"))
+        throw AppError("保存先の操作を確認してください。");
+    if (action == "copy-to-profile" && !profile_) throw AppError("この起動方法ではデータを移行できません。", 409);
     auto raw = text(get(body,"path"),"保存先",4000,true);
     auto candidate = pathFromUtf8(raw);
     if (!candidate.is_absolute()) throw AppError("保存先には絶対パスを指定してください。");
     candidate = fs::absolute(candidate).lexically_normal();
     bool created = false;
+    std::unique_ptr<ProfileLock> profileLock;
+    if (profile_) profileLock = std::make_unique<ProfileLock>(directory_);
     try {
-        if (action == "open") {
+        if (action == "copy-to-profile") {
+            validateDb(candidate);
+            const auto target = directory_ / L"data" / (L"tasks_" + widen(newId()) + L".sqlite3");
+            copyDatabase(candidate, target);
+            candidate = target;
+            created = true;
+            migrateOrder(candidate);
+        } else if (action == "open") {
             validateDb(candidate);
             migrateOrder(candidate);
         } else {
