@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(ToDoTaskManager VERSION 1.0.0 LANGUAGES CXX RC)
 
-set(TTM_DEV_NUMBER 2)
+set(TTM_DEV_NUMBER 3)
 set(TTM_VERSION "${PROJECT_VERSION}-dev.${TTM_DEV_NUMBER}")
 set(TTM_WEBVIEW2_SDK_VERSION "1.0.3650.58")
 set(WEBVIEW2_SDK "$ENV{USERPROFILE}/.nuget/packages/microsoft.web.webview2/${TTM_WEBVIEW2_SDK_VERSION}"
