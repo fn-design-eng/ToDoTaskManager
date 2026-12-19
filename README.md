@@ -4,13 +4,19 @@ C++ ベースの Windows x64 版です。起動を高速化し、v0.2.4 の画�
 
 Windowsで使う個人用ToDo管理アプリです。分類の見出しごとに短いタスクを並べ、必要なときだけ別ウィンドウでメモ・コメント・資料を開きます。完了したタスクは一覧から消え、履歴に残ります。
 
-**[公開版 v1.0.1 の Windows x64 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.1/ToDoTaskManager-1.0.1-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.1/ToDoTaskManager-1.0.1-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
+**[公開版 v1.0.2 の Windows x64 ZIP](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.2/ToDoTaskManager-1.0.2-windows-x64.zip)** · [SHA-256](https://github.com/fn-design-eng/ToDoTaskManager/releases/download/v1.0.2/ToDoTaskManager-1.0.2-windows-x64.zip.sha256) · [旧版を含むリリース一覧](https://github.com/fn-design-eng/ToDoTaskManager/releases)
 
 ![通常モード](docs/screenshots/narrow-light.png)
 
 [ダークモード](docs/screenshots/narrow-dark.png)
 
-[開発版の詳細ウィンドウ](docs/screenshots/detail-window-v102-dev1-light.png) ／ [ダークモード](docs/screenshots/detail-window-v102-dev1-dark.png)
+[詳細ウィンドウ](docs/screenshots/detail-window-v102-dev1-light.png) ／ [ダークモード](docs/screenshots/detail-window-v102-dev1-dark.png)
+
+## v1.0.2 の変更
+
+- クイック追加で既存の分類見出しを選べます。初期の追加先は「未分類」です。
+- クイック追加の入力欄、選択欄、ボタンの配色と配置を調整しました。
+- タスク詳細には「キャンセル」「保存」を表示します。タスクを完了するには一覧のチェックを使います。
 
 ## v1.0.1 の変更
 
