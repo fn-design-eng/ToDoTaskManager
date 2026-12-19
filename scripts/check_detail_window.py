@@ -1,4 +1,4 @@
-"""詳細を別のQt WebEngineウィンドウで表示する動作を確認します。"""
+"""詳細を別ウィンドウで表示する動作を確認します。"""
 import argparse
 import json
 import os
@@ -179,7 +179,8 @@ def main():
             debug_port = reservation.getsockname()[1]
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
                    QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu",
-                   QTWEBENGINE_REMOTE_DEBUGGING=f"127.0.0.1:{debug_port}")
+                   QTWEBENGINE_REMOTE_DEBUGGING=f"127.0.0.1:{debug_port}",
+                   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={debug_port}")
         command = [str(args.exe.resolve())] if args.exe else [sys.executable, str(ROOT / "app.py")]
         process, main_browser = launch(command, database, debug_port, env)
         detail_browser = None
@@ -190,7 +191,9 @@ def main():
             )
             task_id = task["id"]
             origin = main_browser.js("location.origin")
-            assert origin.startswith("http://127.0.0.1:"), origin
+            assert (
+                origin == "https://app.todo-task-manager.invalid" or origin.startswith("http://127.0.0.1:")
+            ), origin
             main_size = window_size(main_browser)
             detail_toggle = f'{task_selector(task_id)} [data-action="toggle-detail"]'
 
@@ -225,11 +228,13 @@ def main():
                 assert_panel_on_screen(state)
                 assert not state["detailScroll"]["overflows"], state
 
-            description = "閉じる操作で保存される説明"
+            assert not detail_browser.js("!!document.querySelector('#detail-panel [data-action=complete]')")
+            assert detail_browser.js("document.querySelector('.detail-actions button[type=submit]').disabled")
+            description = "保存操作で反映されるメモ"
             comment_draft = "未送信コメントの下書き"
             detail_browser.type('#detail-form textarea[name="description"]', description)
             detail_browser.type("#comment-form textarea[name='body']", comment_draft)
-            detail_browser.click('#detail-panel [data-action="close-detail"]')
+            detail_browser.click('.detail-actions button[type="submit"]')
             wait_detail_closed(debug_port, task_id)
             detail_browser.socket.close()
             detail_browser = None
@@ -237,7 +242,7 @@ def main():
                 f"data.tasks.find(item=>item.id==={json.dumps(task_id)})?.description==={json.dumps(description)}",
                 "Closing details should refresh the task in the main page",
             )
-            main_browser.until(state_description(task_id, description), "Closing details should save the description")
+            main_browser.until(state_description(task_id, description), "Saving details should persist the description")
             assert window_size(main_browser) == main_size, "Closing details should preserve the main window size"
 
             main_browser.click(detail_toggle)
@@ -253,6 +258,18 @@ def main():
                 state = wait_for_fit(detail_browser, task_id)
                 assert_panel_on_screen(state)
             assert detail_browser.js("document.querySelector('#comment-form textarea[name=body]')?.value") == comment_draft
+
+            detail_browser.type('#detail-form textarea[name="description"]', "キャンセルする変更")
+            detail_browser.click('.detail-actions [data-action="close-detail"]')
+            wait_detail_closed(debug_port, task_id)
+            detail_browser.socket.close()
+            detail_browser = None
+            main_browser.until(state_description(task_id, description), "Cancel should keep the saved description")
+
+            main_browser.click(detail_toggle)
+            detail_browser = wait_for_detail(debug_port, task_id, origin)
+            assert detail_browser.js("document.querySelector('#comment-form textarea[name=body]').value") == comment_draft
+            assert detail_browser.js("document.querySelector('#detail-form textarea[name=description]').value") == description
 
             long_comment = "長いコメントによる画面上限の確認用文章です。" * 190
             store.create_comment({"task_id": task_id, "body": long_comment})
@@ -276,16 +293,21 @@ def main():
             assert bottom_state["scrollTop"] + bottom_state["clientHeight"] >= bottom_state["scrollHeight"] - 2, bottom_state
             assert bottom_state["footerBottom"] <= bottom_state["mainBottom"] + 2, bottom_state
 
-            detail_browser.click(f'#detail-panel [data-action="complete"][data-id={json.dumps(task_id)}]')
+            detail_browser.type('#detail-form textarea[name="description"]', "Esc で取り消す変更")
+            # The page can close on keydown, so there is no target for a keyup.
+            detail_browser.call("Input.dispatchKeyEvent", type="keyDown", key="Escape",
+                                code="Escape", windowsVirtualKeyCode=27)
             wait_detail_closed(debug_port, task_id)
             detail_browser.socket.close()
             detail_browser = None
+            main_browser.until(state_description(task_id, description), "Escape should keep the saved description")
+            main_browser.click(f'{task_selector(task_id)} button[data-action="complete"]')
             main_browser.until(
                 f"!document.querySelector({json.dumps(task_selector(task_id))})",
                 "Completed task should disappear from the main list",
             )
             assert window_size(main_browser) == main_size, "Completing details should preserve the main window size"
-            print("UI_PASS: separate detail page, no-scroll fit, tab/options refit, close-save, draft restore, long-content fallback, completion")
+            print("UI_PASS: separate detail page, no-scroll fit, tab/options refit, save and close, cancel and Escape, comment draft restore, long-content fallback, list completion")
         except Exception as error:
             save_failure(main_browser, detail_browser, args.screenshots, error)
             raise

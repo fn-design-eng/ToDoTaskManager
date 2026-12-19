@@ -566,9 +566,11 @@ void App::requestQuit() {
 void App::initializeQuick() {
     if (!normal) return;
     quick = std::make_unique<ttm::QuickAdd>(instance,
-        [this](std::wstring title) {
-            const ttm::Json body = {{"title", ttm::utf8(title)}};
-            return api.submit("POST", "/api/tasks", body.dump());
+        [this] { return api.submit("GET", "/api/quick-tasks", ""); },
+        [this](std::wstring title, std::string project, std::string path) {
+            const ttm::Json body = {{"title", ttm::utf8(title)}, {"project_id", project},
+                                    {"expected_storage_path", path}};
+            return api.submit("POST", "/api/quick-tasks", body.dump());
         },
         [this] {
             if (main && main->hwnd) main->post(L"quickTaskAdded");

@@ -7,7 +7,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$version = if ($FormalRelease) { '1.0.1' } else { '1.0.1-dev.3' }
+$version = if ($FormalRelease) { '1.0.2' } else { '1.0.2-dev.1' }
 if (!$DestinationRoot) { $DestinationRoot = Join-Path $root 'dist' }
 $nativeBuild = Join-Path $root "build/native-release-$version"
 $versionDir = Join-Path $DestinationRoot $version

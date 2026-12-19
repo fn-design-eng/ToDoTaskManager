@@ -109,6 +109,8 @@ public:
           std::optional<fs::path> legacyDirectory = std::nullopt);
 
     Json state();
+    Json quickChoices();
+    std::string storagePath() const { return pathUtf8(path_); }
     Json exportData();
     Json importData(const Json& data);
     Json switchStorage(const Json& body);
@@ -117,7 +119,7 @@ public:
     Json createProject(const Json& body);
     Json updateProject(std::string_view projectId, const Json& body);
     Json moveProject(std::string_view projectId, const Json& body);
-    Json createTask(const Json& body);
+    Json createTask(const Json& body, bool requireActive = false);
     Json updateTask(std::string_view taskId, const Json& body);
     Json moveTask(std::string_view taskId, const Json& body);
     Json deleteTask(std::string_view taskId);

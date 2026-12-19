@@ -26,6 +26,7 @@ ApiReply handleApi(Store& store, std::string_view method, std::string_view path,
     try {
         path = path.substr(0, path.find_first_of("?#"));
         if (method == "GET") {
+            if (path == "/api/quick-tasks") return {200, store.quickChoices()};
             if (path == "/api/state") return {200, store.state()};
             if (path == "/api/export") return {200, store.exportData()};
         } else {
@@ -34,6 +35,14 @@ ApiReply handleApi(Store& store, std::string_view method, std::string_view path,
             if (method == "POST") {
                 if (path == "/api/projects") return {201, store.createProject(body)};
                 if (path == "/api/tasks") return {201, store.createTask(body)};
+                if (path == "/api/quick-tasks") {
+                    const auto expected = get(body, "expected_storage_path");
+                    if (!expected.is_string() || expected.get<std::string>() != store.storagePath())
+                        throw AppError("保存先が変更されました。分類を選び直してください。", 409);
+                    if (!get(body, "project_id").is_string() || get(body, "project_id") == "")
+                        throw AppError("分類を選択してください。");
+                    return {201, store.createTask(body, true)};
+                }
                 if (path == "/api/tasks/restore-deleted") return {200, store.restoreDeletedTask(body)};
                 if (path == "/api/ui-settings") return {200, {{"ui_settings", store.updateUiSettings(body)}}};
                 if (path == "/api/comments") return {201, store.createComment(body)};

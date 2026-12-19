@@ -50,7 +50,7 @@ function captureDetailDraft(){
   const id=$('#detail-panel').dataset.detailTaskId;
   if(!id)return;
   const form=$('#detail-form');
-  if(form&&!$('.detail-save-bar').hidden)detailDrafts.set(id,Object.fromEntries(new FormData(form)));
+  if(form?.dataset.dirty)detailDrafts.set(id,Object.fromEntries(new FormData(form)));
   const comment=$('#comment-form');
   if(comment){const text=comment.elements.body.value;if(text)commentDrafts.set(id,text);else commentDrafts.delete(id);}
 }
@@ -63,7 +63,11 @@ async function saveTaskDraft(id){
   await api(`tasks/${encodeURIComponent(id)}`,'PATCH',values);
   Object.assign(data.tasks.find(t=>t.id===id)||{},values);
   detailDrafts.delete(id);
-  if($('#detail-panel').dataset.detailTaskId===id&&$('.detail-save-bar'))$('.detail-save-bar').hidden=true;
+  const form=$('#detail-form');
+  if($('#detail-panel').dataset.detailTaskId===id&&form){
+    delete form.dataset.dirty;
+    form.elements.save.disabled=true;
+  }
 }
 
 async function api(path, method='GET', body) {
@@ -216,14 +220,26 @@ function renderDetail(){
   panel.dataset.detailTaskId=t.id;
   const optionsOpen=panel.querySelector('.task-options')?.open||false;
   const p=projectFor(t);const done=t.status==='done';
-  panel.innerHTML=`<div class="detail-header"><span class="detail-project"><span class="project-dot" style="--project-color:${esc(p?.color)}"></span>${esc(p?.name)}</span><div><button class="button small ${done?'secondary':'primary'}" data-action="${done?'restore':'complete'}" data-id="${esc(t.id)}">${icon(done?'refresh':'check')}${done?'再開する':'完了にする'}</button><button class="icon-button" data-action="close-detail" aria-label="詳細を閉じる">${icon('close')}</button></div></div><div class="detail-scroll"><form id="detail-form">${done||detailWindowMode?`<textarea class="detail-title" name="title" aria-label="タスク名" rows="2" maxlength="300" required>${esc(t.title)}</textarea>`:''}<details class="task-options"><summary>その他</summary><div class="detail-properties"><div class="property-row"><label class="property-label" for="detail-status">${icon('clock')}状態</label><select id="detail-status" class="property-input" name="status">${Object.entries(STATUS).filter(([s])=>s!=='done'||done).map(([s,label])=>`<option value="${s}" ${t.status===s?'selected':''}>${label}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-project">${icon('layers')}分類</label><select id="detail-project" class="property-input" name="project_id">${allProjects().filter(p=>!p.archived||p.id===t.project_id).map(p=>`<option value="${esc(p.id)}" ${p.id===t.project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-date">${icon('calendar')}期限</label>${dateField('detail-date',t.due_date,'property-input')}</div><div class="property-row"><label class="property-label" for="detail-priority">${icon('flag')}優先度</label><select id="detail-priority" class="property-input" name="priority"><option value="normal" ${t.priority==='normal'?'selected':''}>通常</option><option value="high" ${t.priority==='high'?'selected':''}>優先</option></select></div></div></details><label class="detail-description"><span>メモ</span><textarea name="description" rows="3" placeholder="メモ" maxlength="20000">${esc(t.description)}</textarea></label><div class="detail-save-bar" hidden><span class="muted">未保存</span><button type="submit" class="button primary small">変更を保存</button></div></form><div class="detail-tabs">${[['comments','コメント',commentsFor(t.id).length],['links','関連資料',linksFor(t.id).length],['activity','記録','']].map(([tab,label,n])=>`<button class="detail-tab ${ui.detailTab===tab?'active':''}" data-action="detail-tab" data-value="${tab}">${label}${n!==''?`<span>${n}</span>`:''}</button>`).join('')}</div><div id="detail-tab-content">${renderDetailTab(t)}</div></div><div class="detail-footer">${done?`完了 ${timestamp(t.completed_at)}`:`追加 ${timestamp(t.created_at)}`}<span>変更 ${timestamp(t.updated_at)}</span></div><div class="detail-delete-bar"><button class="task-delete" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash')}タスクを削除</button></div>`;
+  panel.innerHTML=`<div class="detail-header"><span class="detail-project"><span class="project-dot" style="--project-color:${esc(p?.color)}"></span>${esc(p?.name)}</span><div class="detail-actions"><button type="button" class="button secondary small" data-action="close-detail">キャンセル</button><button type="submit" name="save" form="detail-form" class="button primary small" disabled>保存</button></div></div><div class="detail-scroll"><form id="detail-form">${done||detailWindowMode?`<textarea class="detail-title" name="title" aria-label="タスク名" rows="2" maxlength="300" required>${esc(t.title)}</textarea>`:''}<details class="task-options"><summary>その他</summary><div class="detail-properties"><div class="property-row"><label class="property-label" for="detail-status">${icon('clock')}状態</label><select id="detail-status" class="property-input" name="status">${Object.entries(STATUS).filter(([s])=>s!=='done'||done).map(([s,label])=>`<option value="${s}" ${t.status===s?'selected':''}>${label}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-project">${icon('layers')}分類</label><select id="detail-project" class="property-input" name="project_id">${allProjects().filter(p=>!p.archived||p.id===t.project_id).map(p=>`<option value="${esc(p.id)}" ${p.id===t.project_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></div><div class="property-row"><label class="property-label" for="detail-date">${icon('calendar')}期限</label>${dateField('detail-date',t.due_date,'property-input')}</div><div class="property-row"><label class="property-label" for="detail-priority">${icon('flag')}優先度</label><select id="detail-priority" class="property-input" name="priority"><option value="normal" ${t.priority==='normal'?'selected':''}>通常</option><option value="high" ${t.priority==='high'?'selected':''}>優先</option></select></div></div></details><label class="detail-description"><span>メモ</span><textarea name="description" rows="3" placeholder="メモ" maxlength="20000">${esc(t.description)}</textarea></label></form><div class="detail-tabs">${[['comments','コメント',commentsFor(t.id).length],['links','関連資料',linksFor(t.id).length],['activity','記録','']].map(([tab,label,n])=>`<button class="detail-tab ${ui.detailTab===tab?'active':''}" data-action="detail-tab" data-value="${tab}">${label}${n!==''?`<span>${n}</span>`:''}</button>`).join('')}</div><div id="detail-tab-content">${renderDetailTab(t)}</div></div><div class="detail-footer">${done?`完了 ${timestamp(t.completed_at)}`:`追加 ${timestamp(t.created_at)}`}<span>変更 ${timestamp(t.updated_at)}</span></div><div class="detail-delete-bar"><button class="task-delete" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash')}タスクを削除</button></div>`;
   const form=$('#detail-form');
   $('.task-options').open=optionsOpen;
   const draft=detailDrafts.get(t.id);
-  if(draft){for(const [name,value] of Object.entries(draft)){const input=form.elements.namedItem(name);if(input)input.value=value;}$('.detail-save-bar').hidden=false;}
+  const markDirty=()=>{form.dataset.dirty='true';form.elements.save.disabled=false;};
+  if(draft){for(const [name,value] of Object.entries(draft)){const input=form.elements.namedItem(name);if(input)input.value=value;}markDirty();}
   enhanceSelects(panel);
-  form.addEventListener('input',()=>$('.detail-save-bar').hidden=false);
-  form.onsubmit=async event=>{event.preventDefault();await submitOnce(form,async()=>{await saveTaskDraft(t.id);await refresh();notify('変更を保存しました');});};
+  form.addEventListener('input',markDirty);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(detailClosing||!form.dataset.dirty)return;
+    await submitOnce(form,async()=>{
+      panel.inert=true;
+      try{
+        await saveTaskDraft(t.id);
+        if(detailWindowMode)closeDetail();
+        else{await refresh();notify('変更を保存しました');}
+      }finally{panel.inert=false;}
+    });
+  };
   const comment=$('#comment-form');if(comment){
     comment.elements.body.value=commentDrafts.get(t.id)||'';
     comment.onsubmit=async event=>{event.preventDefault();await submitOnce(comment,async()=>{const body=new FormData(comment).get('body').trim();if(!body)return;await api('comments','POST',{task_id:t.id,body});comment.elements.body.value='';commentDrafts.delete(t.id);await refresh();notify('コメントを保存しました');});};
@@ -248,15 +264,23 @@ async function openDetail(id){
     ui.selected=ui.selected===id?null:id;ui.detailTab='comments';renderContent();
   }
 }
-async function requestDetailClose(){
-  if(!detailWindowMode||!native?.finishDetailClose||detailClosing)return;
-  if(busy){notify('保存処理が終わるまでお待ちください');return;}
-  detailClosing=true;
-  try{
-    await saveTaskDraft(ui.selected);
-    captureDetailDraft();
+function closeDetail(){
+  const form=$('#detail-form');
+  if(form)delete form.dataset.dirty;
+  detailDrafts.delete(ui.selected);
+  captureDetailDraft();
+  if(detailWindowMode&&native?.finishDetailClose){
+    detailClosing=true;
     native.finishDetailClose(commentDrafts.get(ui.selected)||'');
-  }catch(error){detailClosing=false;notify(error.message);}
+  }else{
+    ui.selected=null;
+    render();
+  }
+}
+function requestDetailClose(){
+  if(detailClosing||(!detailWindowMode&&!ui.selected))return;
+  if(busy){notify('保存処理が終わるまでお待ちください');return;}
+  closeDetail();
 }
 function showTaskDeleted(result){
   notify('タスクを削除しました','取り消す',async()=>{
@@ -346,9 +370,9 @@ async function selectStorage(action){
   if(!path)return;
   await api('storage','POST',{path,action});clearDetailDrafts();ui.project=null;ui.selected=null;ui.view='all';ui.filter='all';ui.search='';$('#search').value='';closeModal();await refresh();notify(action==='copy-to-profile'?'標準の保存先にコピーしました。次回もこのコピーを開きます。':'保存先を設定しました。次回もこのファイルを開きます。');
 }
-function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>タスク行の左端をドラッグして並べ替え・分類間移動。分類見出しの左端をドラッグすると分類の順序を変更します。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細項目の変更は「変更を保存」で保存します。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p><strong>削除</strong><br>詳細の下部にある「タスクを削除」を使います。直後の通知から12秒以内なら取り消せます。リンク先のファイルは残ります。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
-async function complete(id){await saveTaskDraft(id);const previous=data.tasks.find(t=>t.id===id)?.status||'todo';await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'done'});if(detailWindowMode){await requestDetailClose();return;}if(ui.selected===id)ui.selected=null;await refresh();notify('完了しました','取り消す',()=>mutate(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:previous}));}
-async function restore(id){await saveTaskDraft(id);const t=data.tasks.find(t=>t.id===id);const p=projectFor(t);if(p?.archived)await api(`projects/${encodeURIComponent(p.id)}`,'PATCH',{archived:false});await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'todo'});if(detailWindowMode){await requestDetailClose();return;}ui.selected=null;await refresh();notify('タスクを再開しました');}
+function helpDialog(){modal('使い方',`<div class="help-content"><p><strong>追加・編集</strong><br>分類の末尾に入力してEnter。複数行の貼り付けもできます。タスク名は直接編集し、Enterまたは別の場所をクリックして保存します。</p><p><strong>移動</strong><br>タスク行の左端をドラッグして並べ替え・分類間移動。分類見出しの左端をドラッグすると分類の順序を変更します。閉じた分類の見出しへのドロップは末尾へ追加します。移動ボタンにフォーカスして上下キーでも並べ替えられます。</p><p><strong>分類</strong><br>見出しをクリックして折りたたみ。開閉状態とタスクの順序は次回起動時も復元します。</p><p><strong>詳細</strong><br>メモ・コメント・資料は各行の詳細から。期限などは「その他」にあります。詳細の編集は「保存」で確定します。「キャンセル」やウィンドウを閉じる操作で未保存の編集を取り消せます。</p><p><strong>完了</strong><br>チェックすると完了履歴へ移動。「戻す」で再開できます。</p><p><strong>削除</strong><br>詳細の下部にある「タスクを削除」を使います。直後の通知から12秒以内なら取り消せます。リンク先のファイルは残ります。</p><p class="field-hint">N：タスク追加 ／ Ctrl+K：検索 ／ Esc：閉じる</p></div><div class="modal-actions"><button class="button primary" data-action="close-modal">閉じる</button></div>`);}
+async function complete(id){await saveTaskDraft(id);const previous=data.tasks.find(t=>t.id===id)?.status||'todo';await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'done'});if(ui.selected===id)ui.selected=null;await refresh();notify('完了しました','取り消す',()=>mutate(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:previous}));}
+async function restore(id){await saveTaskDraft(id);const t=data.tasks.find(t=>t.id===id);const p=projectFor(t);if(p?.archived)await api(`projects/${encodeURIComponent(p.id)}`,'PATCH',{archived:false});await api(`tasks/${encodeURIComponent(id)}`,'PATCH',{status:'todo'});ui.selected=null;await refresh();notify('タスクを再開しました');}
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');
   if(button){event.stopPropagation();const d=button.dataset;try{
@@ -367,7 +391,7 @@ document.addEventListener('click',async event=>{
       case 'complete':button.disabled=true;await complete(d.id);break;
       case 'restore':button.disabled=true;await restore(d.id);break;
       case 'delete-task':await deleteTask(d.id);break;
-      case 'close-detail':if(detailWindowMode)await requestDetailClose();else{ui.selected=null;render();}break;
+      case 'close-detail':requestDetailClose();break;
       case 'detail-tab':ui.detailTab=d.value;renderDetail();break;
       case 'close-modal':closeModal();break;
       case 'new-link':linkDialog(d.task||null,d.project||null);break;
@@ -390,7 +414,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('keydown',event=>{
   const typing=event.target.matches('input,textarea,select,[contenteditable]');
   if(!detailWindowMode&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();$('#search').focus();}
-  if(event.key==='Escape'){if($('#modal-root dialog'))closeModal();else if(detailWindowMode){requestDetailClose();}else if(ui.selected){ui.selected=null;render();}}
+  if(event.key==='Escape'&&!event.isComposing){if($('#modal-root dialog'))closeModal();else requestDetailClose();}
   if(!detailWindowMode&&!typing&&!event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='n'&&!$('#modal-root dialog')){event.preventDefault();focusQuickAdd(ui.project||UNASSIGNED.id);}
   if(event.key==='Enter'&&!event.isComposing&&event.target.matches('[data-inline-title]')){event.preventDefault();event.target.blur();}
 });

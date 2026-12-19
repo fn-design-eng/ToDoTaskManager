@@ -433,7 +433,6 @@ body.notebook #detail-panel.detail-panel {
 
 body.notebook #detail-panel[hidden] { display: none !important; }
 body.notebook .detail-header { min-height: 34px; padding: 0 0 5px; border-bottom-color: var(--border); }
-body.notebook .detail-header > div { display: flex; align-items: center; gap: 2px; }
 body.notebook .detail-project { color: var(--muted); font-size: 11px; }
 body.notebook .detail-project .project-dot { filter: none; }
 body.notebook .detail-scroll { min-height: 0; overflow: visible; padding: 7px 0 2px; }
@@ -455,7 +454,6 @@ body.notebook #detail-form textarea[name="description"] {
 
 body.notebook .detail-tabs { gap: 14px; }
 body.notebook .detail-tab { min-height: 32px; font-size: 11px; }
-body.notebook .detail-save-bar { position: static; bottom: auto; padding: 8px 0; background: transparent; }
 body.notebook .detail-footer { gap: 8px; padding: 7px 0 0; font-size: 11px; }
 body.notebook .detail-delete-bar { padding: 8px 0 0; }
 body.notebook details.task-options { margin: 8px 0; padding: 7px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
@@ -582,7 +580,7 @@ body.notebook .toast-action { color: var(--text); }
   body.notebook #detail-panel.detail-panel { margin-left: 8px; padding-right: 7px; padding-left: 7px; }
   body.notebook .detail-header { flex-wrap: wrap; gap: 4px; }
   body.notebook .detail-project { min-width: 0; overflow-wrap: anywhere; }
-  body.notebook .detail-header > div { margin-left: auto; }
+  body.notebook .detail-actions { margin-left: auto; }
   body.notebook .property-row { grid-template-columns: 70px minmax(0, 1fr); gap: 6px; }
   body.notebook .detail-footer { flex-wrap: wrap; }
   body.notebook dialog.modal { width: calc(100vw - 16px); }

@@ -160,8 +160,8 @@ def main():
             browser.key("Enter", 13)
             due = browser.js("document.querySelector('#detail-date').value")
             assert due and due != old_due and browser.js("window.originalForm===document.querySelector('#detail-form')"), (old_due, due)
-            browser.click('#detail-form button[type="submit"]')
-            browser.until("document.querySelector('.detail-save-bar').hidden && !busy")
+            browser.click('.detail-actions button[type="submit"]')
+            browser.until("document.querySelector('.detail-actions button[type=submit]').disabled && !busy")
             with closing(sqlite3.connect(database)) as connection:
                 row = connection.execute("SELECT title,description,status,priority,due_date,project_id FROM tasks WHERE id=?", (task_id,)).fetchone()
             assert row == ("確認事項を更新", "編集したメモ", "waiting", "high", due, "__unassigned__"), row

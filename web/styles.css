@@ -369,6 +369,8 @@ h1 { margin-bottom: 5px; font-size: 26px; font-weight: 680; letter-spacing: -.02
 }
 .detail-panel[hidden], [hidden] { display: none !important; }
 .detail-header { display: flex; align-items: center; justify-content: space-between; min-height: 62px; padding: 0 21px; border-bottom: 1px solid var(--border); }
+.detail-actions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.detail-actions .button:disabled { opacity: .55; cursor: default; }
 .detail-project { display: inline-flex; align-items: center; gap: 8px; color: #66736a; font-size: 11px; }
 .detail-scroll { min-height: 0; flex: 1; overflow: auto; padding: 23px 22px 20px; scrollbar-color: #d4ddd5 transparent; scrollbar-width: thin; }
 .detail-title { display: block; width: 100%; min-height: 64px; padding: 0; color: var(--text); background: transparent; border: 0; outline: 0; font-size: 20px; font-weight: 680; line-height: 1.4; resize: vertical; }
@@ -410,7 +412,6 @@ h1 { margin-bottom: 5px; font-size: 26px; font-weight: 680; letter-spacing: -.02
 .activity-text time { display: block; margin-top: 3px; color: #98a199; font-size: 10px; }
 #detail-tab-content > .button { margin: 0 0 12px; }
 #detail-tab-content > .field-hint { margin: 3px 0 14px; }
-.detail-save-bar { position: sticky; bottom: -20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 0; background: #fff; border-top: 1px solid var(--border); }
 .detail-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 21px; color: var(--muted); border-top: 1px solid var(--border); font-size: 10px; }
 .detail-delete-bar { padding: 0 21px 12px; }
 .task-delete { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0; color: var(--danger); background: transparent; border: 0; font-size: 11px; }
@@ -635,7 +636,6 @@ dialog.modal::backdrop { background: rgb(24 36 28 / 35%); backdrop-filter: blur(
 :root[data-theme="dark"] .detail-description textarea,
 :root[data-theme="dark"] .resource-card,
 :root[data-theme="dark"] .comment-form textarea,
-:root[data-theme="dark"] .detail-save-bar,
 :root[data-theme="dark"] .button.secondary,
 :root[data-theme="dark"] dialog.modal,
 :root[data-theme="dark"] .form-field input,
@@ -690,7 +690,6 @@ dialog.modal::backdrop { background: rgb(24 36 28 / 35%); backdrop-filter: blur(
 :root[data-theme="dark"] .help-content { color: #cbcbcb; }
 :root[data-theme="dark"] .avatar { color: #dedede; background: #3a3a3a; }
 :root[data-theme="dark"] .activity-dot { background: #969696; }
-:root[data-theme="dark"] .detail-save-bar { background: var(--surface); }
 :root[data-theme="dark"] .button.secondary { color: #d8d8d8; }
 :root[data-theme="dark"] .button.ghost,
 :root[data-theme="dark"] .icon-button { color: #b7b7b7; }
