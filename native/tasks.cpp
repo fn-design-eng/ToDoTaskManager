@@ -220,7 +220,7 @@ Json Store::moveProject(std::string_view projectId, const Json& body) {
     return Json{{"project_order", order}};
 }
 
-Json Store::createTask(const Json& body) {
+Json Store::createTask(const Json& body, bool requireActive) {
     auto rawProject = get(body, "project_id", std::string(unassignedId));
     if (falseValue(rawProject)) rawProject = std::string(unassignedId);
     auto projectId = id(rawProject, "リストID");
@@ -236,6 +236,8 @@ Json Store::createTask(const Json& body) {
     Transaction tx(db);
     ensureTaskList(db, projectId);
     requireTaskList(db, projectId);
+    if (requireActive && project(db, projectId).at("archived").get<bool>())
+        throw AppError("選択した分類は保管されています。分類を選び直してください。", 409);
     auto order = nextTaskOrder(db, projectId);
     db.execute("INSERT INTO tasks(id,project_id,title,description,status,priority,due_date,created_at,updated_at,completed_at) "
                "VALUES(?,?,?,?,?,?,?,?,?,?)", args({key, projectId, title, description, status, priority, due, timestamp, timestamp, completed}));

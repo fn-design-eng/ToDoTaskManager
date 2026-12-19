@@ -192,6 +192,35 @@ class CompatibilityTests(unittest.TestCase):
                          f"{method} {path}")
         return values
 
+    def test_quick_add_choices_and_storage_guard(self):
+        def request(method, path, body=None):
+            return self.driver.request(method, path, body or {})
+
+        _, first = request("POST", "/api/projects", {"name": "設備"})
+        _, second = request("POST", "/api/projects", {"name": "総務"})
+        self.assertEqual(request("POST", f"/api/projects/{second['id']}/move",
+                                 {"before_id": first["id"]})[0], 200)
+        status, choices = request("GET", "/api/quick-tasks")
+        self.assertEqual(status, 200)
+        path = choices["storage"]["path"]
+        self.assertFalse(choices["storage"]["recovery"])
+        self.assertEqual(choices["ui_settings"]["project_order"],
+                         ["__unassigned__", second["id"], first["id"]])
+        for project in (second["id"], "__unassigned__"):
+            status, task = request("POST", "/api/quick-tasks",
+                                   {"title": "追加", "project_id": project, "expected_storage_path": path})
+            self.assertEqual(status, 201)
+            self.assertEqual(task["project_id"], project)
+        self.assertEqual(request("PATCH", f"/api/projects/{first['id']}", {"archived": True})[0], 200)
+        _, choices = request("GET", "/api/quick-tasks")
+        self.assertTrue(next(p for p in choices["projects"] if p["id"] == first["id"])["archived"])
+        for project, expected_path in ((first["id"], path), (second["id"], path + ".old")):
+            status, _ = request("POST", "/api/quick-tasks",
+                                {"title": "追加しない", "project_id": project, "expected_storage_path": expected_path})
+            self.assertEqual(status, 409)
+        _, state = request("GET", "/api/state")
+        self.assertEqual(len(state["tasks"]), 2)
+
     def test_order_archive_delete_undo(self):
         self.call("POST", "/api/projects", {"name": "設備"}, save="p", status=201)
         self.call("POST", "/api/projects", {"name": "総務"}, save="q", status=201)

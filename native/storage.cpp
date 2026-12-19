@@ -247,6 +247,20 @@ Store::Store(fs::path directory, std::optional<fs::path> explicitPath, bool demo
     }
 }
 
+Json Store::quickChoices() {
+    Json projects = Json::array(), order = Json::array();
+    if (!recovery_) {
+        auto db = connect();
+        Transaction tx(db, false);
+        projects = db.rows("SELECT id,name,archived FROM projects ORDER BY created_at,name");
+        for (auto& p : projects) p["archived"] = p.at("archived").get<int>() != 0;
+        order = projectOrder(db);
+        tx.commit();
+    }
+    return {{"projects",projects},{"ui_settings",{{"project_order",order}}},
+            {"storage",{{"path",pathUtf8(path_)},{"recovery",recovery_.has_value()}}}};
+}
+
 Json Store::state() {
     Json projects = Json::array(), tasks = Json::array(), comments = Json::array(), links = Json::array(), events = Json::array();
     Json ui = {{"collapsed_projects",Json::array()},{"project_order",Json::array({"__unassigned__"})}};
