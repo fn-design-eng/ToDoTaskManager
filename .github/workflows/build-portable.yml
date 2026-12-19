@@ -45,7 +45,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $formal = $env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -eq 'v1.0.2'
-          $version = if ($formal) { '1.0.2' } else { '1.0.2-dev.1' }
+          $version = if ($formal) { '1.0.2' } else { '1.0.2-dev.2' }
           ./scripts/build-cpp.ps1 -ArchiveRoot release -WebView2Sdk $env:WEBVIEW2_SDK_PATH -FormalRelease:$formal
           "TTM_BUILD_DIR=build/native-release-$version" >> $env:GITHUB_ENV
           "TTM_PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
