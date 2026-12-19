@@ -11,7 +11,7 @@ constexpr wchar_t className[] = L"ToDoTaskManagerQuickAdd";
 constexpr UINT_PTR saveTimer = 1, loadTimer = 2;
 constexpr int editId = 101, openId = 102, comboId = 103;
 constexpr char unassigned[] = "__unassigned__";
-int scale(HWND hwnd, int value) { return MulDiv(value, int(GetDpiForWindow(hwnd)), 96); }
+
 
 struct Palette {
     COLORREF background, field, text, secondary, border, accent, accentHover, onAccent, hover;
@@ -25,6 +25,18 @@ Palette palette(bool dark, bool contrast) {
         RGB(74,74,74), RGB(115,188,158), RGB(135,201,170), RGB(20,35,27), RGB(52,52,52)};
     return {RGB(250,250,250), RGB(255,255,255), RGB(41,41,41), RGB(255,255,255),
         RGB(214,214,214), RGB(85,85,85), RGB(63,63,63), RGB(255,255,255), RGB(238,238,238)};
+}
+
+void roundedField(HDC dc, const RECT& area, int radius, COLORREF fill, COLORREF border) {
+    const HBRUSH brush = CreateSolidBrush(fill);
+    const HPEN pen = CreatePen(PS_SOLID, 1, border);
+    const auto oldBrush = SelectObject(dc, brush);
+    const auto oldPen = SelectObject(dc, pen);
+    RoundRect(dc, area.left, area.top, area.right, area.bottom, radius, radius);
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBrush);
+    DeleteObject(pen);
+    DeleteObject(brush);
 }
 } // namespace
 
@@ -48,7 +60,7 @@ bool QuickAdd::create() {
     descriptor.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassExW(&descriptor) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, className, L"クイック追加",
-        WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 420, 205,
+        WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 420, 204,
         nullptr, nullptr, instance_, this) != nullptr;
 }
 
@@ -110,13 +122,76 @@ void QuickAdd::updateControls() {
     EnableWindow(submit_, idle && ready_ && !needsChoice_);
 }
 
+void QuickAdd::updateLayout() {
+    const auto oldFont = font_;
+    font_ = CreateFontW(-unit(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    auto place = [this](HWND child, int x, int y, int width, int height) {
+        if (!child) return;
+        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+        SetWindowPos(child, nullptr, unit(x), unit(y), unit(width), unit(height),
+            SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(child, nullptr, TRUE);
+    };
+    place(titleLabel_, 16, 12, 388, 20);
+    place(edit_, 24, 45, 372, 20);
+    place(projectLabel_, 16, 80, 388, 20);
+    place(combo_, 16, 104, 388, 240);
+    if (combo_) {
+        SendMessageW(combo_, CB_SETITEMHEIGHT, WPARAM(-1), unit(36));
+        SendMessageW(combo_, CB_SETITEMHEIGHT, 0, unit(32));
+    }
+    place(open_, 188, 153, 114, 36);
+    place(submit_, 310, 153, 94, 36);
+    place(status_, 16, 201, 388, 20);
+    if (oldFont) DeleteObject(oldFont);
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void QuickAdd::setStatus(const std::wstring& text) {
+    if (!status_) return;
+    SetWindowTextW(status_, text.c_str());
+    ShowWindow(status_, text.empty() ? SW_HIDE : SW_SHOWNA);
+    resizeForStatus();
+}
+
+void QuickAdd::resizeForStatus() {
+    if (!hwnd_ || !status_) return;
+    const int dpi = layoutDpi_;
+    const auto sc = [dpi](int n) { return MulDiv(n, dpi, 96); };
+    int extra = 0;
+    if (GetWindowTextLengthW(status_)) {
+        const int length = GetWindowTextLengthW(status_);
+        std::wstring text(std::size_t(length) + 1, L'\0');
+        GetWindowTextW(status_, text.data(), int(text.size()));
+        const HDC dc = GetDC(status_);
+        if (dc) {
+            const auto old = SelectObject(dc, font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT));
+            RECT bounds{0, 0, sc(388), 0};
+            DrawTextW(dc, text.c_str(), -1, &bounds, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, old);
+            ReleaseDC(status_, dc);
+            extra = bounds.bottom + sc(12);
+            SetWindowPos(status_, nullptr, sc(16), sc(201), sc(388), bounds.bottom,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    RECT size{0, 0, sc(420), sc(204) + extra};
+    AdjustWindowRectExForDpi(&size, WS_CAPTION | WS_SYSMENU, FALSE,
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, dpi);
+    SetWindowPos(hwnd_, nullptr, 0, 0, size.right - size.left, size.bottom - size.top,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 void QuickAdd::load() {
     if (loading_.valid() || pending_.valid()) return;
     ready_ = false;
     updateControls();
-    SetWindowTextW(status_, L"分類を読み込み中…");
+    if (error_.empty()) setStatus(L"");
+    loadStarted_ = GetTickCount64();
     if (!SetTimer(hwnd_, loadTimer, 100, nullptr)) {
-        SetWindowTextW(status_, L"分類を読み込めませんでした。画面を開き直してください。");
+        setStatus(L"分類を読み込めませんでした。画面を開き直してください。");
         return;
     }
     try {
@@ -124,7 +199,7 @@ void QuickAdd::load() {
         if (!loading_.valid()) throw std::runtime_error("load");
     } catch (...) {
         KillTimer(hwnd_, loadTimer);
-        SetWindowTextW(status_, L"分類を読み込めませんでした。画面を開き直してください。");
+        setStatus(L"分類を読み込めませんでした。画面を開き直してください。");
     }
 }
 
@@ -173,10 +248,10 @@ void QuickAdd::finishLoad() {
         }
         SendMessageW(combo_, CB_SETCURSEL, selection, 0);
         ready_ = true;
-        SetWindowTextW(status_, needsChoice_ ? L"保存先または分類が変わりました。分類を選び直してください。" : error_.c_str());
+        setStatus(needsChoice_ ? L"保存先または分類が変わりました。分類を選び直してください。" : error_);
     } catch (...) {
         ready_ = false;
-        SetWindowTextW(status_, L"保存先を確認できません。画面を開き直してください。");
+        setStatus(L"保存先を確認できません。画面を開き直してください。");
     }
     updateControls();
 }
@@ -191,17 +266,17 @@ void QuickAdd::submit() {
     if (first == title.npos) { SetFocus(edit_); return; }
     title = title.substr(first, title.find_last_not_of(L" \t\r\n") - first + 1);
     if (!SetTimer(hwnd_, saveTimer, 100, nullptr)) {
-        SetWindowTextW(status_, L"保存処理を開始できませんでした。");
+        setStatus(L"保存処理を開始できませんでした。");
         return;
     }
     try {
         pending_ = save_(std::move(title), selectedId_, selectedPath_);
         if (!pending_.valid()) throw std::runtime_error("save");
         updateControls();
-        SetWindowTextW(status_, L"保存中…");
+        saveStarted_ = GetTickCount64();
     } catch (...) {
         KillTimer(hwnd_, saveTimer);
-        SetWindowTextW(status_, L"保存処理を開始できませんでした。");
+        setStatus(L"保存処理を開始できませんでした。");
     }
 }
 
@@ -222,13 +297,13 @@ void QuickAdd::finishSave() {
         selectedPath_.clear();
         ready_ = false;
         needsChoice_ = false;
-        SetWindowTextW(status_, L"");
+        setStatus(L"");
         close();
         if (saved_) saved_();
     } else {
         ready_ = false;
         error_ = error;
-        SetWindowTextW(status_, error.c_str());
+        setStatus(error);
     }
     updateControls();
     if (!success) {
@@ -249,12 +324,15 @@ void QuickAdd::drawButton(const DRAWITEMSTRUCT& item) {
     COLORREF ink = primary && !disabled ? colors.onAccent : colors.text;
     if (disabled) ink = highContrast_ ? GetSysColor(COLOR_GRAYTEXT) : (dark_ ? RGB(170,170,170) : RGB(116,116,116));
     const auto dc = item.hDC;
+    const HBRUSH surround = CreateSolidBrush(colors.background);
+    FillRect(dc, &item.rcItem, surround);
+    DeleteObject(surround);
     const auto brush = CreateSolidBrush(fill);
     const auto pen = CreatePen(PS_SOLID, 1, border);
     const auto oldBrush = SelectObject(dc, brush);
     const auto oldPen = SelectObject(dc, pen);
     RECT r = item.rcItem;
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, scale(hwnd_, 16), scale(hwnd_, 16));
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, unit(12), unit(12));
     SelectObject(dc, oldPen);
     SelectObject(dc, oldBrush);
     DeleteObject(pen);
@@ -266,10 +344,95 @@ void QuickAdd::drawButton(const DRAWITEMSTRUCT& item) {
     SetTextColor(dc, ink);
     DrawTextW(dc, label, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
-        InflateRect(&r, -scale(hwnd_, 4), -scale(hwnd_, 4));
+        InflateRect(&r, -unit(4), -unit(4));
         DrawFocusRect(dc, &r);
     }
     SelectObject(dc, oldFont);
+}
+
+void QuickAdd::drawChoice(const DRAWITEMSTRUCT& item) {
+    if (item.itemID == UINT(-1) || (item.itemState & ODS_COMBOBOXEDIT)) return;
+    const auto colors = palette(dark_, highContrast_);
+    const bool selected = (item.itemState & ODS_SELECTED) != 0;
+    const COLORREF fill = selected ? colors.accent : colors.field;
+    const HBRUSH brush = CreateSolidBrush(fill);
+    FillRect(item.hDC, &item.rcItem, brush);
+    DeleteObject(brush);
+    if (item.itemID >= choices_.size()) return;
+    RECT r = item.rcItem;
+    r.left += unit(10);
+    r.right -= unit(8);
+    const auto oldFont = SelectObject(item.hDC, font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT));
+    SetBkMode(item.hDC, TRANSPARENT);
+    SetTextColor(item.hDC, selected ? colors.onAccent : colors.text);
+    DrawTextW(item.hDC, choices_[item.itemID].name.c_str(), -1, &r,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(item.hDC, oldFont);
+}
+
+void QuickAdd::drawEditFrame(HDC dc) {
+    const auto colors = palette(dark_, highContrast_);
+    RECT r = editFrame();
+    roundedField(dc, r, unit(12), colors.field,
+        GetFocus() == edit_ ? colors.accent : colors.border);
+}
+
+void QuickAdd::drawCombo(HDC dc) {
+    const auto colors = palette(dark_, highContrast_);
+    RECT r{};
+    GetClientRect(combo_, &r);
+    const HBRUSH surround = CreateSolidBrush(colors.background);
+    FillRect(dc, &r, surround);
+    DeleteObject(surround);
+    RECT outline = r;
+    --outline.right;
+    --outline.bottom;
+    roundedField(dc, outline, unit(12), colors.field,
+        GetFocus() == combo_ ? colors.accent : colors.border);
+    const auto index = SendMessageW(combo_, CB_GETCURSEL, 0, 0);
+    if (index >= 0 && std::size_t(index) < choices_.size()) {
+        RECT label = r;
+        label.left += unit(10);
+        label.right -= unit(38);
+        const auto oldFont = SelectObject(dc, font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, IsWindowEnabled(combo_) ? colors.text :
+            (highContrast_ ? GetSysColor(COLOR_GRAYTEXT) : colors.border));
+        DrawTextW(dc, choices_[std::size_t(index)].name.c_str(), -1, &label,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, oldFont);
+    }
+    const int x = r.right - unit(19), y = (r.bottom - r.top) / 2;
+    const HPEN pen = CreatePen(PS_SOLID, unit(1),
+        IsWindowEnabled(combo_) ? colors.text : colors.border);
+    const auto oldPen = SelectObject(dc, pen);
+    MoveToEx(dc, x - unit(4), y - unit(2), nullptr);
+    LineTo(dc, x, y + unit(2));
+    LineTo(dc, x + unit(4), y - unit(2));
+    SelectObject(dc, oldPen);
+    DeleteObject(pen);
+}
+
+LRESULT CALLBACK QuickAdd::comboProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    auto* self = reinterpret_cast<QuickAdd*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self || !self->comboOriginal_) return DefWindowProcW(hwnd, message, wparam, lparam);
+    if (message == WM_PAINT) {
+        PAINTSTRUCT paint{};
+        const HDC dc = BeginPaint(hwnd, &paint);
+        self->drawCombo(dc);
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_PRINTCLIENT) {
+        self->drawCombo(reinterpret_cast<HDC>(wparam));
+        return 0;
+    }
+    const auto result = CallWindowProcW(self->comboOriginal_, hwnd, message, wparam, lparam);
+    if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE ||
+        message == CB_SETCURSEL || message == CB_RESETCONTENT)
+        InvalidateRect(hwnd, nullptr, FALSE);
+    return result;
 }
 
 LRESULT CALLBACK QuickAdd::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -287,33 +450,33 @@ LRESULT CALLBACK QuickAdd::proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM l
 LRESULT QuickAdd::handle(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
     case WM_CREATE: {
-        font_ = CreateFontW(-scale(hwnd_, 14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        layoutDpi_ = int(GetDpiForWindow(hwnd_));
         auto control = [this](const wchar_t* type, const wchar_t* label, DWORD style,
-                              DWORD exStyle, int x, int y, int width, int height, int id) {
-            const auto child = CreateWindowExW(exStyle, type, label, WS_CHILD | WS_VISIBLE | style,
-                scale(hwnd_, x), scale(hwnd_, y), scale(hwnd_, width), scale(hwnd_, height),
+                              int id) {
+            return CreateWindowExW(0, type, label, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0,
                 hwnd_, reinterpret_cast<HMENU>(INT_PTR(id)), instance_, nullptr);
-            if (child) SendMessageW(child, WM_SETFONT,
-                reinterpret_cast<WPARAM>(font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-            return child;
         };
-        const auto titleLabel = control(L"STATIC", L"&タスク名", SS_LEFT | WS_GROUP, 0, 16, 12, 380, 20, 0);
-        edit_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 16, 34, 388, 29, editId);
-        const auto projectLabel = control(L"STATIC", L"&追加先", SS_LEFT | WS_GROUP, 0, 16, 70, 380, 20, 0);
-        combo_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
-            0, 16, 92, 388, 220, comboId);
-        open_ = control(L"BUTTON", L"本体を開く", WS_TABSTOP | BS_OWNERDRAW, 0, 196, 130, 110, 34, openId);
-        submit_ = control(L"BUTTON", L"追加", WS_TABSTOP | BS_OWNERDRAW, 0, 314, 130, 90, 34, IDOK);
-        status_ = control(L"STATIC", L"", SS_LEFT, 0, 16, 171, 388, 38, 0);
-        if (!titleLabel || !edit_ || !projectLabel || !combo_ || !open_ || !submit_ || !status_) return -1;
+        titleLabel_ = control(L"STATIC", L"&タスク名", SS_LEFT | WS_GROUP, 0);
+        edit_ = control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, editId);
+        projectLabel_ = control(L"STATIC", L"&追加先", SS_LEFT | WS_GROUP, 0);
+        combo_ = control(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED |
+            CBS_HASSTRINGS | WS_VSCROLL, comboId);
+        open_ = control(L"BUTTON", L"本体を開く", WS_TABSTOP | BS_OWNERDRAW, openId);
+        submit_ = control(L"BUTTON", L"追加", WS_TABSTOP | BS_OWNERDRAW, IDOK);
+        status_ = control(L"STATIC", L"", SS_LEFT, 0);
+        if (!titleLabel_ || !edit_ || !projectLabel_ || !combo_ || !open_ || !submit_ || !status_) return -1;
+        ShowWindow(status_, SW_HIDE);
+        SetWindowLongPtrW(combo_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        comboOriginal_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(combo_, GWLP_WNDPROC,
+            reinterpret_cast<LONG_PTR>(comboProc)));
+        if (!comboOriginal_) return -1;
+        updateLayout();
         SendMessageW(edit_, EM_SETLIMITTEXT, 300, 0);
         updateTheme();
         updateControls();
-        RECT size{0, 0, scale(hwnd_, 420), scale(hwnd_, 214)};
-        AdjustWindowRectExForDpi(&size, WS_CAPTION | WS_SYSMENU, FALSE,
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, GetDpiForWindow(hwnd_));
+        RECT size{0, 0, unit(420), unit(204)};
+        AdjustWindowRectExForDpi(&size, WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, FALSE,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, layoutDpi_);
         POINT cursor{};
         GetCursorPos(&cursor);
         MONITORINFO monitor{sizeof(monitor)};
@@ -325,6 +488,12 @@ LRESULT QuickAdd::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_COMMAND:
+        if (LOWORD(wparam) == comboId) InvalidateRect(combo_, nullptr, FALSE);
+        if (LOWORD(wparam) == editId && (HIWORD(wparam) == EN_SETFOCUS || HIWORD(wparam) == EN_KILLFOCUS)) {
+            RECT frame = editFrame();
+            InvalidateRect(hwnd_, &frame, TRUE);
+            return 0;
+        }
         if (LOWORD(wparam) == IDOK && !HIWORD(wparam)) { submit(); return 0; }
         if (LOWORD(wparam) == openId && !HIWORD(wparam)) {
             close();
@@ -340,7 +509,7 @@ LRESULT QuickAdd::handle(UINT message, WPARAM wparam, LPARAM lparam) {
                 selectedPath_ = storagePath_;
                 needsChoice_ = false;
                 error_.clear();
-                SetWindowTextW(status_, L"");
+                setStatus(L"");
                 updateControls();
             }
             return 0;
@@ -349,15 +518,53 @@ LRESULT QuickAdd::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         break;
     case WM_DRAWITEM: {
         const auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+        if (item && item->CtlType == ODT_COMBOBOX && item->CtlID == comboId) {
+            drawChoice(*item);
+            return TRUE;
+        }
         if (item && (item->hwndItem == submit_ || item->hwndItem == open_)) {
             drawButton(*item);
             return TRUE;
         }
         break;
     }
+    case WM_MEASUREITEM: {
+        auto* item = reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+        if (item && item->CtlType == ODT_COMBOBOX && item->CtlID == comboId) {
+            item->itemHeight = unit(32);
+            return TRUE;
+        }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        const HDC dc = BeginPaint(hwnd_, &paint);
+        drawEditFrame(dc);
+        EndPaint(hwnd_, &paint);
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        layoutDpi_ = int(HIWORD(wparam));
+        const auto* suggested = reinterpret_cast<const RECT*>(lparam);
+        updateLayout();
+        if (suggested) SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        resizeForStatus();
+        return 0;
+    }
     case WM_TIMER:
-        if (wparam == saveTimer) { finishSave(); return 0; }
-        if (wparam == loadTimer) { finishLoad(); return 0; }
+        if (wparam == saveTimer) {
+            finishSave();
+            if (pending_.valid() && GetTickCount64() - saveStarted_ >= 300 && !GetWindowTextLengthW(status_))
+                setStatus(L"保存中…");
+            return 0;
+        }
+        if (wparam == loadTimer) {
+            finishLoad();
+            if (loading_.valid() && error_.empty() && GetTickCount64() - loadStarted_ >= 300 &&
+                !GetWindowTextLengthW(status_)) setStatus(L"分類を読み込み中…");
+            return 0;
+        }
         break;
     case WM_CLOSE:
         close();
