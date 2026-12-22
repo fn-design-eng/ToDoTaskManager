@@ -16,6 +16,6 @@
 887326afd5e98af50499536e4b561333d1845a19c6b5493b9256bba973eabc16  pyside-setup-everywhere-src-6.11.0.zip
 ```
 
-アプリ本体のソースは [v0.2.4タグ](https://github.com/fn-design-eng/ToDoTaskManager/tree/v0.2.4) から取得できます。ビルド手順は [README](../README.md#開発ビルド)、PyInstaller設定は [ToDoTaskManager.spec](../ToDoTaskManager.spec) です。配布EXEと同じアプリのソースコミットは `925dfb6bd854557f0c5ea192f11f4af235270cf9` です。
+アプリ本体のソースは [v0.2.4タグ](https://github.com/fn-design-eng/ToDoTaskManager/tree/v0.2.4) から取得できます。ビルド手順は [README](../README.md#開発ビルド)、PyInstaller設定は [ToDoTaskManager.spec](../ToDoTaskManager.spec) です。
 
 完成済みZIPを維持するため、ZIP内の文書には前回のv0.2.3への案内が残っています。Qt・PySide6の版と対応ソースはv0.2.3と同じ6.11.0です。v0.2.4のアプリ本体ソースは上記タグから取得してください。

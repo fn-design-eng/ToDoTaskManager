@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-cpp.ps1 -ArchiveRoot rele
 
 ## v0.2.x の Python 版
 
-v0.2.4は、完成済みのZIPと対応するソースコミット `925dfb6bd854557f0c5ea192f11f4af235270cf9` を使用します。公開案内などの文書更新はmainブランチで管理し、完成済みZIPは上書きしません。初回公開v0.2.3の対応コミットは `8348f133def5d66ee162d301a8956bc367ca2851` です。
+v0.2.4のソースは [v0.2.4タグ](https://github.com/fn-design-eng/ToDoTaskManager/tree/v0.2.4) から取得できます。公開案内などの文書更新はmainブランチで管理し、完成済みZIPは上書きしません。初回公開v0.2.3のソースは [v0.2.3タグ](https://github.com/fn-design-eng/ToDoTaskManager/tree/v0.2.3) から取得できます。
 
 ## 配布物
 
